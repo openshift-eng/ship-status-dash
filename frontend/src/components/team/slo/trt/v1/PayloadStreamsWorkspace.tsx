@@ -268,6 +268,24 @@ const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   opacity: 0.35,
 }))
 
+const PendingContent = styled(Box)(({ theme }) => ({
+  alignSelf: 'stretch',
+  isolation: 'isolate',
+  minHeight: theme.spacing(10),
+  position: 'relative',
+}))
+
+const PendingIcon = styled(Schedule)(({ theme }) => ({
+  color: theme.palette.text.secondary,
+  fontSize: theme.spacing(10),
+  inset: 0,
+  margin: 'auto',
+  opacity: 0.35,
+  pointerEvents: 'none',
+  position: 'absolute',
+  zIndex: -1,
+}))
+
 const JobList = styled(Box)(({ theme }) => ({
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
@@ -586,12 +604,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           <FactLabel>Phase</FactLabel>
           <FactValue>
             <PhaseValue>
-              <Chip
-                size="small"
-                label={row.outcome}
-                icon={isPending ? <Schedule /> : undefined}
-                color={outcomeChipColor(row.outcome)}
-              />
+              <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
               {finished && <JobNote component="span">{finished}</JobNote>}
             </PhaseValue>
           </FactValue>
@@ -654,7 +667,10 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         )}
       </FactPanel>
       {isPending ? (
-        <PendingJobs jobs={row.details.jobs} />
+        <PendingContent>
+          <PendingIcon />
+          <PendingJobs jobs={row.details.jobs} />
+        </PendingContent>
       ) : (
         <Box>
           <FailedJobs
