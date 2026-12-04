@@ -13,6 +13,7 @@ import {
   mockLongUnbrokenJobName,
   mockLongUnbrokenPayloadNote,
   mockTRTPayloadItem,
+  mockTRTPendingTeamSLO,
   mockTRTQualifierStatesItem,
   mockTRTSLOUser,
 } from '../fixtures/mockData'
@@ -67,6 +68,64 @@ When('I open the TRT team SLO page with Markdown note examples', async ({ page }
   const teamPage = new TeamSLOPage(page)
   await teamPage.goto('TRT')
   await teamPage.heading('TRT').waitFor()
+})
+
+When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
+  await installTRTSLOMocks(page, mockTRTPendingTeamSLO)
+  const teamPage = new TeamSLOPage(page)
+  await teamPage.goto('TRT')
+  await expect(page.getByRole('button', { name: 'Add payload' })).toBeVisible()
+})
+
+Then('the {string} stream shows payloads {string} in order', async ({ page }, stream, keys) => {
+  const rows = page.locator(`[id="stream-${stream}"]`).getByRole('article')
+  const expected = keys.split(', ')
+  await expect(rows).toHaveCount(expected.length)
+  for (const [index, key] of expected.entries()) {
+    await expect(rows.nth(index)).toHaveAttribute('aria-label', key)
+  }
+})
+
+Then(
+  'the {string} payload has a neutral Pending phase and a release controller link',
+  async ({ page }, key) => {
+    const row = page.getByRole('article', { name: key, exact: true })
+    await expect(row.getByText('Pending', { exact: true })).toBeVisible()
+    await expect(row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })).not.toHaveClass(
+      /MuiChip-color(?:Success|Error|Warning)/,
+    )
+    const payload = row.locator('dd').first()
+    await expect(payload.getByText(key, { exact: true })).toBeVisible()
+    await expect(payload.getByRole('link', { name: 'Release controller' })).toHaveAttribute(
+      'href',
+      `https://example.com/${key}`,
+    )
+    await expect(row.getByRole('link', { name: 'Payload agent' })).toHaveCount(0)
+    await expect(
+      row.getByText(/Finished|Root causes|Payload Streak|Later passed|Synthetic/),
+    ).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  },
+)
+
+Then('the {string} payload shows the exhausted job link and qualifier', async ({ page }, key) => {
+  const row = page.getByRole('article', { name: key, exact: true })
+  await expect(row.getByText('Jobs with exhausted retries')).toBeVisible()
+  await expect(row.getByRole('link', { name: 'exhausted-e2e-job' })).toHaveAttribute(
+    'href',
+    'https://example.com/exhausted-job',
+  )
+  await expect(row.getByRole('link', { name: 'dtk: Failed' })).toHaveAttribute(
+    'href',
+    'https://example.com/qualifier/driver-toolkit',
+  )
+})
+
+Then('the {string} payload shows no job verdict', async ({ page }, key) => {
+  const row = page.getByRole('article', { name: key, exact: true })
+  await expect(row.getByRole('img', { name: 'No failed blocking jobs' })).toHaveCount(0)
+  await expect(row.getByText('Jobs with exhausted retries')).toHaveCount(0)
+  await expect(row.getByRole('list')).toHaveCount(0)
 })
 
 const payloadEditButton = (page: Page, itemKey: string) =>

@@ -54,6 +54,7 @@ func payloadResult(t *testing.T, ev Evaluation) payloadv1.Result {
 func TestEvaluate(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	oldAccepted := now.Add(-32 * time.Hour)
+	newestAccepted := now.Add(-6 * time.Hour)
 	inWindow := now.Add(-2 * time.Hour)
 
 	cutoff := now.Add(-24 * time.Hour)
@@ -74,19 +75,22 @@ func TestEvaluate(t *testing.T) {
 		wantStreamTargets []*payloadv1.Target
 	}{
 		{
-			name: "misses a stream outside the window",
+			name: "pending does not affect acceptance or a stream that misses the window",
 			team: &types.TeamSLOConfig{Team: "TRT", SLOs: []types.NamedSLO{{
 				Name: "accepted-payload-per-day", DisplayName: "1 accepted payload per day", Source: payloadv1.Source,
 				Workspace: payloadWorkspace("5.1.0-0.nightly", "5.0.0-0.nightly"),
 			}}},
 			items: []types.SLOWorkspaceItem{
-				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Accepted", OccurredAt: now.Add(-6 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Accepted", OccurredAt: newestAccepted},
 				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Rejected", OccurredAt: now.Add(-2 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now},
 				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: "Accepted", OccurredAt: oldAccepted},
 				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: "Rejected", OccurredAt: now.Add(-3 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now},
 				{Kind: payloadv1.Kind, GroupKey: "4.19-gone", Outcome: "Accepted", OccurredAt: now.Add(-time.Hour)},
 			},
 			wantLen: 1, wantMet: false, wantWindow: "24h", wantMin: 1, wantAccepted: []int{1, 0}, wantStreamMet: []bool{true, false},
+			wantLast: []*time.Time{&newestAccepted, &oldAccepted},
 		},
 		{
 			name: "ignores future payloads",
@@ -421,4 +425,32 @@ func TestPruneAndDisplay(t *testing.T) {
 	ordered := payloadv1.DisplayItems(tieSettings, tied)
 	require.Len(t, ordered, 3)
 	assert.Equal(t, []uint{4, 8, 1}, []uint{ordered[0].ID, ordered[1].ID, ordered[2].ID})
+}
+
+func TestPendingDoesNotUseCompletedHistorySlots(t *testing.T) {
+	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
+	settings := payloadv1.Settings{
+		Window: "24h", MinAccepted: 1, RecentPayloads: 2,
+		Streams: []payloadv1.Stream{
+			{ReleaseController: "amd64", Name: "nightly"},
+			{ReleaseController: "amd64", Name: "ci"},
+		},
+	}
+	items := []types.SLOWorkspaceItem{
+		{Model: gorm.Model{ID: 1}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
+		{Model: gorm.Model{ID: 2}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-31 * time.Hour)},
+		{Model: gorm.Model{ID: 3}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-32 * time.Hour)},
+		{Model: gorm.Model{ID: 4}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-33 * time.Hour)},
+		{Model: gorm.Model{ID: 5}, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-34 * time.Hour)},
+		{Model: gorm.Model{ID: 6}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
+		{Model: gorm.Model{ID: 7}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-36 * time.Hour)},
+		{Model: gorm.Model{ID: 8}, GroupKey: "ci", Outcome: payloadv1.OutcomePending, OccurredAt: now},
+		{Model: gorm.Model{ID: 9}, GroupKey: "removed", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
+	}
+	assert.ElementsMatch(t, []uint{1, 4, 7, 9}, payloadv1.PruneIDs(now, settings, items))
+	var shown []uint
+	for _, item := range payloadv1.DisplayItems(settings, items) {
+		shown = append(shown, item.ID)
+	}
+	assert.Equal(t, []uint{6, 2, 3, 8}, shown)
 }

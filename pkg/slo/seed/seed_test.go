@@ -184,7 +184,7 @@ func TestBuildSeed(t *testing.T) {
 
 	seeded, err := buildSeed(now, "Widget", streams, 5)
 	require.NoError(t, err)
-	require.Len(t, seeded, len(streams)*5+1)
+	require.Len(t, seeded, len(streams)*6+1)
 	attachSampleLinks(seeded, streams, "/trt-incidents/incidents/outages/7", 7)
 
 	items := make([]types.SLOWorkspaceItem, 0, len(seeded))
@@ -230,6 +230,31 @@ func TestBuildSeed(t *testing.T) {
 	assert.Equal(t, 2, jiraLinks)
 	assert.Equal(t, 1, outageLinks)
 	assertConsistentStreaks(t, items)
+	for idx, stream := range streams {
+		t.Run("pending "+stream.Name, func(t *testing.T) {
+			var pending []types.SLOWorkspaceItem
+			for _, item := range items {
+				if item.GroupKey == stream.Name && item.Outcome == payloadv1.OutcomePending {
+					pending = append(pending, item)
+				}
+			}
+			require.Len(t, pending, 1)
+			details, err := payloadv1.DecodeDetails(pending[0].Details)
+			require.NoError(t, err)
+			assert.Contains(t, details.PayloadURL, pending[0].ItemKey)
+			assert.NotEmpty(t, details.Qualifiers)
+			assert.Empty(t, details.FinishedAt)
+			assert.Empty(t, details.AnalysisURL)
+			assert.Empty(t, details.SharedCauses)
+			if idx == 0 {
+				require.Len(t, details.Jobs, 1)
+				assert.Equal(t, upgradeJob, details.Jobs[0].Name)
+				assert.NotEmpty(t, details.Jobs[0].URL)
+			} else {
+				assert.Empty(t, details.Jobs)
+			}
+		})
+	}
 
 	spec, err := json.Marshal(payloadv1.Settings{Window: "24h", MinAccepted: 1, RecentPayloads: 5, Streams: streams})
 	require.NoError(t, err)
@@ -257,8 +282,9 @@ func TestBuildSeed(t *testing.T) {
 		byStream[se.Key] = se
 	}
 	assert.True(t, byStream[streams[0].Name].Met)
-	assert.Equal(t, "Rejected", newest(items, streams[0].Name).Outcome)
-	assert.Contains(t, string(newest(items, streams[0].Name).Details), "https://amd64.ocp.releases.ci.openshift.org/")
+	latestCompleted := itemsForStream(items, streams[0].Name)[0]
+	assert.Equal(t, "Rejected", latestCompleted.Outcome)
+	assert.Contains(t, string(latestCompleted.Details), "https://amd64.ocp.releases.ci.openshift.org/")
 	noted := itemsWithPayloadNotes(t, items)
 	require.Len(t, noted, 2)
 	assert.Equal(t, streams[0].Name, noted[0].GroupKey)
@@ -288,7 +314,7 @@ func TestBuildSeed(t *testing.T) {
 	assert.True(t, byStream[streams[1].Name].Met)
 	assert.True(t, byStream[streams[3].Name].Met)
 	assert.True(t, byStream[streams[4].Name].Met)
-	assert.Contains(t, string(newest(items, streams[4].Name).Details), "https://arm64.ocp.releases.ci.openshift.org/")
+	assert.Contains(t, string(itemsForStream(items, streams[4].Name)[0].Details), "https://arm64.ocp.releases.ci.openshift.org/")
 	assert.False(t, byStream[streams[2].Name].Met)
 	assert.Equal(t, 0, byStream[streams[2].Name].Accepted)
 	require.NotNil(t, byStream[streams[2].Name].LastAcceptedAt)
@@ -326,6 +352,9 @@ func assertConsistentStreaks(t *testing.T, items []types.SLOWorkspaceItem) {
 	t.Helper()
 	byStream := map[string][]types.SLOWorkspaceItem{}
 	for _, item := range items {
+		if item.Outcome == payloadv1.OutcomePending {
+			continue
+		}
 		byStream[item.GroupKey] = append(byStream[item.GroupKey], item)
 	}
 	for stream, rows := range byStream {
@@ -517,7 +546,7 @@ func failedJobNamed(jobs []payloadv1.PayloadJob, name string) bool {
 func itemsForStream(items []types.SLOWorkspaceItem, stream string) []types.SLOWorkspaceItem {
 	var rows []types.SLOWorkspaceItem
 	for _, item := range items {
-		if item.GroupKey == stream && item.ItemKey != PruneCandidateItemKey {
+		if item.GroupKey == stream && item.ItemKey != PruneCandidateItemKey && item.Outcome != payloadv1.OutcomePending {
 			rows = append(rows, item)
 		}
 	}
@@ -525,17 +554,4 @@ func itemsForStream(items []types.SLOWorkspaceItem, stream string) []types.SLOWo
 		return rows[i].OccurredAt.After(rows[j].OccurredAt)
 	})
 	return rows
-}
-
-func newest(items []types.SLOWorkspaceItem, stream string) types.SLOWorkspaceItem {
-	var latest types.SLOWorkspaceItem
-	for _, item := range items {
-		if item.GroupKey != stream {
-			continue
-		}
-		if latest.ItemKey == "" || item.OccurredAt.After(latest.OccurredAt) {
-			latest = item
-		}
-	}
-	return latest
 }

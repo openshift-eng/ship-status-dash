@@ -132,6 +132,11 @@ func buildSeed(now time.Time, team string, streams []payloadv1.Stream, recent in
 			specs = metSpecs(recent, metAcceptAgo[metN%len(metAcceptAgo)])
 			metN++
 		}
+		pending := payloadSpec{ago: 15 * time.Minute, outcome: payloadv1.OutcomePending}
+		if i == 0 {
+			pending.jobs = []payloadv1.PayloadJob{failedJob(upgradeJob, "")}
+		}
+		specs = append(specs, pending)
 		for _, spec := range specs {
 			item, err := itemFor(now, team, stream, spec)
 			if err != nil {
@@ -276,10 +281,12 @@ func itemFor(now time.Time, team string, stream payloadv1.Stream, spec payloadSp
 	fillLaterPasses(jobs, name, occurred)
 	doc := payloadv1.PayloadDetails{
 		PayloadURL:   fmt.Sprintf("https://%s.ocp.releases.ci.openshift.org/releasestream/%s/release/%s", stream.ReleaseController, name, tag),
-		FinishedAt:   occurred.Format(time.RFC3339),
 		Qualifiers:   seedQualifiers(stream, spec.ago),
 		SharedCauses: spec.notes,
 		Jobs:         jobs,
+	}
+	if spec.outcome != payloadv1.OutcomePending {
+		doc.FinishedAt = occurred.Format(time.RFC3339)
 	}
 	if spec.analysis {
 		doc.AnalysisURL = fmt.Sprintf("https://storage.googleapis.com/test-platform-results-public/payload-agent/%s.html", tag)

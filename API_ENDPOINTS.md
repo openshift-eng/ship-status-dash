@@ -42,6 +42,7 @@ Write endpoints support delegated authorization via the `X-Acting-For` HTTP head
 - **PUT** `/api/teams/{team}/slo/items` - Create or replace one workspace item (`kind`, `schema_version`, `item_key`, `group_key`, `occurred_at`, `outcome`, `details`, `notes`).
   - **Public:** No (requires authentication and team SLO authorization)
   - Supports `X-Acting-For` header for delegated authorization
+  - For `payload_streams` v1, write an in-flight payload with `outcome: "Pending"` and the payload tag as `item_key`. Supply `details.payload_url` and only jobs whose retries are exhausted in `details.jobs` (`[]` if none). Omit `finished_at` and analysis details; qualifiers are optional. Upsert the same `item_key` with the completed outcome to replace the pending row. Pending items do not count toward payload acceptance SLOs.
 
 - **DELETE** `/api/teams/{team}/slo/items/{kind}/{itemKey}` - Delete one workspace item.
   - **Public:** No (requires authentication and team SLO authorization)

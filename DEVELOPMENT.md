@@ -74,6 +74,7 @@ This script:
 - Sets up a user with credentials: `developer:password`
 - Generates a temporary HMAC secret for request signing
 - After migrate, runs `go run ./cmd/seed-slo --dsn "$DSN" --config hack/local/dashboard/config.yaml` so `/team/TRT` has a current SLO workspace
+- Seeds one pending payload per stream in addition to completed history. The first stream shows a job with exhausted retries; the other pending rows have no reported job failures.
 
 Re-seed without restarting the dashboard:
 

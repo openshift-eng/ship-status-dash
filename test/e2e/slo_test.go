@@ -563,11 +563,17 @@ func assertSeededWorkspace(t *testing.T, view e2eTeamView) {
 	for i, stream := range streams {
 		group := streamByKey(t, ev, stream.Name)
 		rows := itemsForStream(view.Items, stream.Name)
-		require.NotEmpty(t, rows, stream.Name)
+		require.GreaterOrEqual(t, len(rows), 2, stream.Name)
 		assert.Equal(t, seed.UpdatedBy, rows[0].UpdatedBy)
+		assert.Equal(t, payloadv1.OutcomePending, rows[0].Outcome)
 		var details payloadv1.PayloadDetails
 		require.NoError(t, json.Unmarshal(rows[0].Details, &details))
 		assert.Contains(t, details.PayloadURL, stream.Name)
+		assert.Empty(t, details.FinishedAt)
+		rows = rows[1:]
+		for _, row := range rows {
+			assert.NotEqual(t, payloadv1.OutcomePending, row.Outcome)
+		}
 		switch seed.RoleAt(len(streams), i) {
 		case seed.RoleMiss:
 			assert.False(t, group.Met)

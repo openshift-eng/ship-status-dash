@@ -25,10 +25,18 @@ import {
 } from './result'
 import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 
-const streamPayloads = (rows: SLOItem[], stream: string): SLOItem[] =>
-  rows
-    .filter((item) => item.group_key === stream)
-    .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime())
+const newestFirst = (a: SLOItem, b: SLOItem) =>
+  new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime()
+
+const streamPayloads = (rows: SLOItem[], stream: string, recent: number) => {
+  const streamRows = rows.filter((item) => item.group_key === stream)
+  const completed = streamRows.filter((item) => item.outcome !== 'Pending')
+  const completedKeys = new Set(completed.map((item) => item.item_key))
+  const pending = streamRows
+    .filter((item) => item.outcome === 'Pending' && !completedKeys.has(item.item_key))
+    .sort((a, b) => newestFirst(a, b) || b.id - a.id)[0]
+  return { pending, completed: completed.sort(newestFirst).slice(0, recent) }
+}
 
 const qualifierChipColor = (state: string): 'success' | 'error' | 'warning' => {
   if (state === 'Passed' || state === 'Accepted') {
@@ -89,7 +97,7 @@ const PayloadList = styled(Box)({
 
 type RowTone = 'healthy' | 'down'
 
-const PayloadRow = styled(Box, {
+const PayloadRow = styled('article', {
   shouldForwardProp: (prop) => prop !== 'tone',
 })<{ tone?: RowTone }>(({ theme, tone }) => ({
   display: 'grid',
@@ -325,6 +333,28 @@ interface FailedJobsProps {
 const failedJobsLabel = (count: number) =>
   `${count} blocking ${count === 1 ? 'job' : 'jobs'} failed`
 
+const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
+  if (jobs.length === 0) {
+    return null
+  }
+  return (
+    <Box>
+      <SectionLabel>Jobs with exhausted retries</SectionLabel>
+      <JobList component="ul">
+        {jobs.map((job) => (
+          <JobRow component="li" key={job.name}>
+            <JobHeading component="h4" variant="subtitle2">
+              <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                {job.name}
+              </Link>
+            </JobHeading>
+          </JobRow>
+        ))}
+      </JobList>
+    </Box>
+  )
+}
+
 const FailedJobs = ({ itemKey, jobs, notes, highlightedCause, onFocusCause }: FailedJobsProps) => {
   const causesById = new Map(notes.map((note) => [note.id, note]))
   const [jobsOpen, setJobsOpen] = useState(jobs.length <= 3)
@@ -552,13 +582,18 @@ const PayloadStreamsWorkspace = ({
           )}
           {groupStreams.map((stream) => {
             const streamEval = streamEvals.find((item) => item.key === stream.name)
-            const rows = streamPayloads(items, stream.name).slice(0, settings.recent_payloads)
+            const { pending, completed } = streamPayloads(
+              items,
+              stream.name,
+              settings.recent_payloads,
+            )
+            const rows = pending ? [pending, ...completed] : completed
             return (
               <StreamWell
                 key={stream.name}
                 id={streamDomId(stream.name)}
                 elevation={0}
-                status={payloadTintStatus(rows[0]?.outcome)}
+                status={payloadTintStatus(completed[0]?.outcome)}
               >
                 <StreamHead>
                   <Typography fontWeight={600}>{stream.name}</Typography>
@@ -576,14 +611,16 @@ const PayloadStreamsWorkspace = ({
                 <PayloadList>
                   {rows.length === 0 && <Typography>No payloads stored</Typography>}
                   {rows.map((row) => {
-                    const finished = row.details.finished_at
-                      ? finishedLabel(row.details.finished_at)
-                      : ''
-                    const clear = (row.details.jobs ?? []).length === 0
+                    const isPending = row.outcome === 'Pending'
+                    const finished =
+                      !isPending && row.details.finished_at
+                        ? finishedLabel(row.details.finished_at)
+                        : ''
+                    const clear = !isPending && row.details.jobs.length === 0
                     const tone: RowTone | undefined =
                       row.outcome === 'Rejected' ? 'down' : clear ? 'healthy' : undefined
                     return (
-                      <PayloadRow key={row.item_key} tone={tone}>
+                      <PayloadRow key={row.item_key} tone={tone} aria-label={row.item_key}>
                         <FactPanel>
                           <FactList>
                             <FactLabel>Payload</FactLabel>
@@ -600,7 +637,7 @@ const PayloadStreamsWorkspace = ({
                                   </Link>
                                 </div>
                               )}
-                              {row.details.analysis_url && (
+                              {!isPending && row.details.analysis_url && (
                                 <div>
                                   <Link
                                     href={row.details.analysis_url}
@@ -618,7 +655,13 @@ const PayloadStreamsWorkspace = ({
                                 <Chip
                                   size="small"
                                   label={row.outcome}
-                                  color={row.outcome === 'Accepted' ? 'success' : 'error'}
+                                  color={
+                                    isPending
+                                      ? 'default'
+                                      : row.outcome === 'Accepted'
+                                        ? 'success'
+                                        : 'error'
+                                  }
                                 />
                                 {finished && <JobNote component="span">{finished}</JobNote>}
                               </PhaseValue>
@@ -647,18 +690,26 @@ const PayloadStreamsWorkspace = ({
                                 </FactValue>
                               </>
                             )}
-                            <FactLabel>Links</FactLabel>
-                            <FactValue>
-                              {row.links.length === 0 && '-'}
-                              {row.links.map((link) => (
-                                <div key={link.ID}>
-                                  <Link href={link.url} target="_blank" rel="noopener noreferrer">
-                                    {linkLabel(link)}
-                                  </Link>
-                                </div>
-                              ))}
-                            </FactValue>
-                            {(row.notes ?? '').trim() !== '' && (
+                            {(!isPending || row.links.length > 0) && (
+                              <>
+                                <FactLabel>Links</FactLabel>
+                                <FactValue>
+                                  {row.links.length === 0 && '-'}
+                                  {row.links.map((link) => (
+                                    <div key={link.ID}>
+                                      <Link
+                                        href={link.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        {linkLabel(link)}
+                                      </Link>
+                                    </div>
+                                  ))}
+                                </FactValue>
+                              </>
+                            )}
+                            {!isPending && (row.notes ?? '').trim() !== '' && (
                               <>
                                 <FactLabel>Note</FactLabel>
                                 <FactValue>
@@ -669,7 +720,7 @@ const PayloadStreamsWorkspace = ({
                               </>
                             )}
                           </FactList>
-                          {canEdit && (
+                          {canEdit && !isPending && (
                             <EditAction>
                               <Button
                                 variant="outlined"
@@ -685,15 +736,19 @@ const PayloadStreamsWorkspace = ({
                             </EditAction>
                           )}
                         </FactPanel>
-                        <Box>
-                          <FailedJobs
-                            itemKey={row.item_key}
-                            jobs={row.details.jobs}
-                            notes={row.details.shared_causes ?? []}
-                            highlightedCause={highlightedCause}
-                            onFocusCause={focusCause}
-                          />
-                        </Box>
+                        {isPending ? (
+                          <PendingJobs jobs={row.details.jobs} />
+                        ) : (
+                          <Box>
+                            <FailedJobs
+                              itemKey={row.item_key}
+                              jobs={row.details.jobs}
+                              notes={row.details.shared_causes ?? []}
+                              highlightedCause={highlightedCause}
+                              onFocusCause={focusCause}
+                            />
+                          </Box>
+                        )}
                       </PayloadRow>
                     )
                   })}
