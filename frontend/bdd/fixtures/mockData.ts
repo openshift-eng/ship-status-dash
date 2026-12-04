@@ -505,6 +505,99 @@ export const mockTRTTeamSLO: TeamSLO = {
   items: [mockTRTPayloadItem, mockTRTQualifierStatesItem],
 }
 
+const nightlyPending: SLOItem = {
+  ...mockTRTPayloadItem,
+  id: 12,
+  item_key: 'nightly-pending',
+  outcome: 'Pending',
+  occurred_at: new Date(Date.parse(trtOccurredAt) + 60_000).toISOString(),
+  details: {
+    ...mockTRTPayloadItem.details,
+    payload_url: 'https://example.com/nightly-pending',
+    analysis_url: 'https://example.com/stale-analysis',
+    finished_at: trtOccurredAt,
+    jobs: [
+      {
+        ...mockTRTPayloadItem.details.jobs[0],
+        name: 'exhausted-e2e-job',
+        url: 'https://example.com/exhausted-job',
+      },
+    ],
+  },
+  links: [{ ID: 12, url: 'https://example.com/pending-investigation', link_type: 'other' }],
+}
+
+export const mockTRTPendingTeamSLO: TeamSLO = {
+  ...mockTRTTeamSLO,
+  workspace: {
+    kind: 'payload_streams',
+    schema_version: 1,
+    spec: {
+      window: '24h',
+      min_accepted: 1,
+      recent_payloads: 2,
+      streams: [
+        { release_controller: 'amd64', name: '5.1.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.1.0-0.ci' },
+        { release_controller: 'amd64', name: '5.0.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.0.0-0.ci' },
+      ],
+    },
+  },
+  items: [
+    { ...nightlyPending, id: 11, item_key: 'nightly-pending-tie' },
+    {
+      ...nightlyPending,
+      id: 14,
+      item_key: 'nightly-pending-older',
+      occurred_at: '2026-01-01T00:00:00Z',
+    },
+    nightlyPending,
+    ...mockTRTTeamSLO.items,
+    {
+      ...mockTRTPayloadItem,
+      id: 16,
+      item_key: 'nightly-older',
+      occurred_at: '2026-01-01T00:00:00Z',
+    },
+    {
+      ...nightlyPending,
+      id: 17,
+      item_key: 'ci-pending',
+      group_key: '5.1.0-0.ci',
+      details: { payload_url: 'https://example.com/ci-pending', jobs: [] },
+      notes: '',
+      links: [],
+    },
+    {
+      ...nightlyPending,
+      id: 18,
+      item_key: 'previous-nightly-pending',
+      group_key: '5.0.0-0.nightly',
+      occurred_at: new Date(Date.parse(trtOccurredAt) - 60_000).toISOString(),
+    },
+    {
+      ...mockTRTPayloadItem,
+      id: 19,
+      item_key: 'previous-nightly-completed',
+      group_key: '5.0.0-0.nightly',
+    },
+    {
+      ...mockTRTPayloadItem,
+      id: 20,
+      item_key: 'previous-ci-completed',
+      group_key: '5.0.0-0.ci',
+    },
+    {
+      ...nightlyPending,
+      id: 21,
+      item_key: 'previous-ci-pending',
+      group_key: '5.0.0-0.ci',
+      occurred_at: mockTRTPayloadItem.occurred_at,
+    },
+  ],
+}
+
 export const mockTRTMarkdownTeamSLO: TeamSLO = {
   ...mockTRTTeamSLO,
   items: [

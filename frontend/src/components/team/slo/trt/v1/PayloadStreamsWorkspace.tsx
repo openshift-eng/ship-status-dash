@@ -1,6 +1,7 @@
 import CheckCircle from '@mui/icons-material/CheckCircle'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
+import Schedule from '@mui/icons-material/Schedule'
 import { Box, Button, Card, Chip, Link, styled, Tooltip, Typography } from '@mui/material'
 import { useState } from 'react'
 
@@ -25,10 +26,28 @@ import {
 } from './result'
 import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 
-const streamPayloads = (rows: SLOItem[], stream: string): SLOItem[] =>
-  rows
-    .filter((item) => item.group_key === stream)
-    .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime())
+const OUTCOME_PENDING = 'Pending'
+const OUTCOME_ACCEPTED = 'Accepted'
+const OUTCOME_REJECTED = 'Rejected'
+
+const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
+
+const newestFirst = (first: SLOItem, second: SLOItem) => occurredAt(second) - occurredAt(first)
+
+const streamPayloads = (rows: SLOItem[], stream: string, recent: number) => {
+  const streamRows = rows.filter((item) => item.group_key === stream)
+  const completed = streamRows.filter((item) => item.outcome !== OUTCOME_PENDING).sort(newestFirst)
+  const pending = streamRows
+    .filter((item) => item.outcome === OUTCOME_PENDING)
+    .sort((first, second) => newestFirst(first, second) || second.id - first.id)[0]
+  const newestCompleted = completed[0]
+  const pendingIsNewer =
+    pending && (!newestCompleted || occurredAt(pending) > occurredAt(newestCompleted))
+  return {
+    pending: pendingIsNewer ? pending : undefined,
+    completed: completed.slice(0, recent),
+  }
+}
 
 const qualifierChipColor = (state: string): 'success' | 'error' | 'warning' => {
   if (state === 'Passed' || state === 'Accepted') {
@@ -40,11 +59,22 @@ const qualifierChipColor = (state: string): 'success' | 'error' | 'warning' => {
   return 'warning'
 }
 
+const outcomeChipColor = (outcome: string): 'default' | 'success' | 'error' => {
+  switch (outcome) {
+    case OUTCOME_PENDING:
+      return 'default'
+    case OUTCOME_ACCEPTED:
+      return 'success'
+    default:
+      return 'error'
+  }
+}
+
 const payloadTintStatus = (outcome?: string): string | undefined => {
   switch (outcome) {
-    case 'Accepted':
+    case OUTCOME_ACCEPTED:
       return 'Healthy'
-    case 'Rejected':
+    case OUTCOME_REJECTED:
       return 'Down'
     default:
       return outcome ? 'Unknown' : undefined
@@ -87,9 +117,9 @@ const PayloadList = styled(Box)({
   flexDirection: 'column',
 })
 
-type RowTone = 'healthy' | 'down'
+type RowTone = 'healthy' | 'down' | 'pending'
 
-const PayloadRow = styled(Box, {
+const PayloadArticle = styled('article', {
   shouldForwardProp: (prop) => prop !== 'tone',
 })<{ tone?: RowTone }>(({ theme, tone }) => ({
   display: 'grid',
@@ -102,6 +132,7 @@ const PayloadRow = styled(Box, {
   margin: tone ? theme.spacing(1, 0) : 0,
   ...(tone === 'healthy' ? getStatusTintStyles(theme, 'Healthy', 1) : {}),
   ...(tone === 'down' ? getStatusTintStyles(theme, 'Down', 1) : {}),
+  ...(tone === 'pending' ? { backgroundColor: theme.palette.action.hover } : {}),
   '@media (max-width: 800px)': {
     gridTemplateColumns: '1fr',
   },
@@ -237,6 +268,24 @@ const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   opacity: 0.35,
 }))
 
+const PendingContent = styled(Box)(({ theme }) => ({
+  alignSelf: 'stretch',
+  isolation: 'isolate',
+  minHeight: theme.spacing(10),
+  position: 'relative',
+}))
+
+const PendingIcon = styled(Schedule)(({ theme }) => ({
+  color: theme.palette.text.secondary,
+  fontSize: theme.spacing(10),
+  inset: 0,
+  margin: 'auto',
+  opacity: 0.35,
+  pointerEvents: 'none',
+  position: 'absolute',
+  zIndex: -1,
+}))
+
 const JobList = styled(Box)(({ theme }) => ({
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
@@ -324,6 +373,37 @@ interface FailedJobsProps {
 
 const failedJobsLabel = (count: number) =>
   `${count} blocking ${count === 1 ? 'job' : 'jobs'} failed`
+
+const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
+  const [jobsOpen, setJobsOpen] = useState(true)
+  if (jobs.length === 0) {
+    return null
+  }
+  return (
+    <Box>
+      <JobsToggle
+        aria-expanded={jobsOpen}
+        startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
+        onClick={() => setJobsOpen((open) => !open)}
+      >
+        Failed blocking jobs with exhausted retries
+      </JobsToggle>
+      {jobsOpen && (
+        <JobList component="ul">
+          {jobs.map((job) => (
+            <JobRow component="li" key={job.name}>
+              <JobHeading component="h4" variant="subtitle2">
+                <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                  {job.name}
+                </Link>
+              </JobHeading>
+            </JobRow>
+          ))}
+        </JobList>
+      )}
+    </Box>
+  )
+}
 
 const FailedJobs = ({ itemKey, jobs, notes, highlightedCause, onFocusCause }: FailedJobsProps) => {
   const causesById = new Map(notes.map((note) => [note.id, note]))
@@ -480,6 +560,132 @@ const FailedJobs = ({ itemKey, jobs, notes, highlightedCause, onFocusCause }: Fa
   )
 }
 
+interface PayloadRowProps {
+  row: SLOItem
+  highlightedCause: string
+  onFocusCause: (domId: string) => void
+  onEdit?: () => void
+}
+
+const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowProps) => {
+  const isPending = row.outcome === OUTCOME_PENDING
+  const finished =
+    !isPending && row.details.finished_at ? finishedLabel(row.details.finished_at) : ''
+  const clear = !isPending && row.details.jobs.length === 0
+  const tone: RowTone | undefined = isPending
+    ? 'pending'
+    : row.outcome === OUTCOME_REJECTED
+      ? 'down'
+      : clear
+        ? 'healthy'
+        : undefined
+  return (
+    <PayloadArticle tone={tone} aria-label={row.item_key}>
+      <FactPanel>
+        <FactList>
+          <FactLabel>Payload</FactLabel>
+          <FactValue>
+            <div>{row.item_key}</div>
+            {row.details.payload_url && (
+              <div>
+                <Link href={row.details.payload_url} target="_blank" rel="noopener noreferrer">
+                  Release controller
+                </Link>
+              </div>
+            )}
+            {!isPending && row.details.analysis_url && (
+              <div>
+                <Link href={row.details.analysis_url} target="_blank" rel="noopener noreferrer">
+                  Payload agent
+                </Link>
+              </div>
+            )}
+          </FactValue>
+          <FactLabel>Phase</FactLabel>
+          <FactValue>
+            <PhaseValue>
+              <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
+              {finished && <JobNote component="span">{finished}</JobNote>}
+            </PhaseValue>
+          </FactValue>
+          {(row.details.qualifiers ?? []).length > 0 && (
+            <>
+              <FactLabel>Qualifiers</FactLabel>
+              <FactValue>
+                <PhaseValue>
+                  {(row.details.qualifiers ?? []).map((qualifier) => (
+                    <Chip
+                      key={qualifier.id}
+                      size="small"
+                      label={qualifier.name}
+                      color={qualifierChipColor(qualifier.state)}
+                      component="a"
+                      href={qualifier.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      clickable
+                      aria-label={`${qualifier.name}: ${qualifier.state}`}
+                      data-qualifier-state={qualifier.state}
+                    />
+                  ))}
+                </PhaseValue>
+              </FactValue>
+            </>
+          )}
+          {(!isPending || row.links.length > 0) && (
+            <>
+              <FactLabel>Links</FactLabel>
+              <FactValue>
+                {row.links.length === 0 && '-'}
+                {row.links.map((link) => (
+                  <div key={link.ID}>
+                    <Link href={link.url} target="_blank" rel="noopener noreferrer">
+                      {linkLabel(link)}
+                    </Link>
+                  </div>
+                ))}
+              </FactValue>
+            </>
+          )}
+          {!isPending && (row.notes ?? '').trim() !== '' && (
+            <>
+              <FactLabel>Note</FactLabel>
+              <FactValue>
+                <PayloadNote>
+                  <MarkdownRenderer content={row.notes ?? ''} />
+                </PayloadNote>
+              </FactValue>
+            </>
+          )}
+        </FactList>
+        {onEdit && !isPending && (
+          <EditAction>
+            <Button variant="outlined" color="primary" size="small" onClick={onEdit}>
+              Edit
+            </Button>
+          </EditAction>
+        )}
+      </FactPanel>
+      {isPending ? (
+        <PendingContent>
+          <PendingIcon />
+          <PendingJobs jobs={row.details.jobs} />
+        </PendingContent>
+      ) : (
+        <Box>
+          <FailedJobs
+            itemKey={row.item_key}
+            jobs={row.details.jobs}
+            notes={row.details.shared_causes ?? []}
+            highlightedCause={highlightedCause}
+            onFocusCause={onFocusCause}
+          />
+        </Box>
+      )}
+    </PayloadArticle>
+  )
+}
+
 export interface PayloadStreamsWorkspaceProps {
   team: string
   workspace: SLOWorkspace
@@ -505,6 +711,10 @@ const PayloadStreamsWorkspace = ({
     node?.scrollIntoView({ block: 'nearest' })
     node?.focus()
     setHighlightedCause(domId)
+  }
+  const editPayload = (row: SLOItem) => {
+    setEditing(row)
+    setDialogOpen(true)
   }
   const settings = trtPayloadSettings(workspace)
   const result = trtPayloadResult(evaluations[0])
@@ -552,13 +762,18 @@ const PayloadStreamsWorkspace = ({
           )}
           {groupStreams.map((stream) => {
             const streamEval = streamEvals.find((item) => item.key === stream.name)
-            const rows = streamPayloads(items, stream.name).slice(0, settings.recent_payloads)
+            const { pending, completed } = streamPayloads(
+              items,
+              stream.name,
+              settings.recent_payloads,
+            )
+            const rows = pending ? [pending, ...completed] : completed
             return (
               <StreamWell
                 key={stream.name}
                 id={streamDomId(stream.name)}
                 elevation={0}
-                status={payloadTintStatus(rows[0]?.outcome)}
+                status={payloadTintStatus(completed[0]?.outcome)}
               >
                 <StreamHead>
                   <Typography fontWeight={600}>{stream.name}</Typography>
@@ -575,128 +790,15 @@ const PayloadStreamsWorkspace = ({
                 </StreamHead>
                 <PayloadList>
                   {rows.length === 0 && <Typography>No payloads stored</Typography>}
-                  {rows.map((row) => {
-                    const finished = row.details.finished_at
-                      ? finishedLabel(row.details.finished_at)
-                      : ''
-                    const clear = (row.details.jobs ?? []).length === 0
-                    const tone: RowTone | undefined =
-                      row.outcome === 'Rejected' ? 'down' : clear ? 'healthy' : undefined
-                    return (
-                      <PayloadRow key={row.item_key} tone={tone}>
-                        <FactPanel>
-                          <FactList>
-                            <FactLabel>Payload</FactLabel>
-                            <FactValue>
-                              <div>{row.item_key}</div>
-                              {row.details.payload_url && (
-                                <div>
-                                  <Link
-                                    href={row.details.payload_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    Release controller
-                                  </Link>
-                                </div>
-                              )}
-                              {row.details.analysis_url && (
-                                <div>
-                                  <Link
-                                    href={row.details.analysis_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    Payload agent
-                                  </Link>
-                                </div>
-                              )}
-                            </FactValue>
-                            <FactLabel>Phase</FactLabel>
-                            <FactValue>
-                              <PhaseValue>
-                                <Chip
-                                  size="small"
-                                  label={row.outcome}
-                                  color={row.outcome === 'Accepted' ? 'success' : 'error'}
-                                />
-                                {finished && <JobNote component="span">{finished}</JobNote>}
-                              </PhaseValue>
-                            </FactValue>
-                            {(row.details.qualifiers ?? []).length > 0 && (
-                              <>
-                                <FactLabel>Qualifiers</FactLabel>
-                                <FactValue>
-                                  <PhaseValue>
-                                    {(row.details.qualifiers ?? []).map((qualifier) => (
-                                      <Chip
-                                        key={qualifier.id}
-                                        size="small"
-                                        label={qualifier.name}
-                                        color={qualifierChipColor(qualifier.state)}
-                                        component="a"
-                                        href={qualifier.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        clickable
-                                        aria-label={`${qualifier.name}: ${qualifier.state}`}
-                                        data-qualifier-state={qualifier.state}
-                                      />
-                                    ))}
-                                  </PhaseValue>
-                                </FactValue>
-                              </>
-                            )}
-                            <FactLabel>Links</FactLabel>
-                            <FactValue>
-                              {row.links.length === 0 && '-'}
-                              {row.links.map((link) => (
-                                <div key={link.ID}>
-                                  <Link href={link.url} target="_blank" rel="noopener noreferrer">
-                                    {linkLabel(link)}
-                                  </Link>
-                                </div>
-                              ))}
-                            </FactValue>
-                            {(row.notes ?? '').trim() !== '' && (
-                              <>
-                                <FactLabel>Note</FactLabel>
-                                <FactValue>
-                                  <PayloadNote>
-                                    <MarkdownRenderer content={row.notes ?? ''} />
-                                  </PayloadNote>
-                                </FactValue>
-                              </>
-                            )}
-                          </FactList>
-                          {canEdit && (
-                            <EditAction>
-                              <Button
-                                variant="outlined"
-                                color="primary"
-                                size="small"
-                                onClick={() => {
-                                  setEditing(row)
-                                  setDialogOpen(true)
-                                }}
-                              >
-                                Edit
-                              </Button>
-                            </EditAction>
-                          )}
-                        </FactPanel>
-                        <Box>
-                          <FailedJobs
-                            itemKey={row.item_key}
-                            jobs={row.details.jobs}
-                            notes={row.details.shared_causes ?? []}
-                            highlightedCause={highlightedCause}
-                            onFocusCause={focusCause}
-                          />
-                        </Box>
-                      </PayloadRow>
-                    )
-                  })}
+                  {rows.map((row) => (
+                    <PayloadRow
+                      key={row.item_key}
+                      row={row}
+                      highlightedCause={highlightedCause}
+                      onFocusCause={focusCause}
+                      onEdit={canEdit ? () => editPayload(row) : undefined}
+                    />
+                  ))}
                 </PayloadList>
               </StreamWell>
             )

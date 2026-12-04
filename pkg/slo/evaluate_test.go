@@ -54,6 +54,7 @@ func payloadResult(t *testing.T, ev Evaluation) payloadv1.Result {
 func TestEvaluate(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	oldAccepted := now.Add(-32 * time.Hour)
+	newestAccepted := now.Add(-6 * time.Hour)
 	inWindow := now.Add(-2 * time.Hour)
 
 	cutoff := now.Add(-24 * time.Hour)
@@ -74,19 +75,22 @@ func TestEvaluate(t *testing.T) {
 		wantStreamTargets []*payloadv1.Target
 	}{
 		{
-			name: "misses a stream outside the window",
+			name: "pending does not affect acceptance or a stream that misses the window",
 			team: &types.TeamSLOConfig{Team: "TRT", SLOs: []types.NamedSLO{{
 				Name: "accepted-payload-per-day", DisplayName: "1 accepted payload per day", Source: payloadv1.Source,
 				Workspace: payloadWorkspace("5.1.0-0.nightly", "5.0.0-0.nightly"),
 			}}},
 			items: []types.SLOWorkspaceItem{
-				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Accepted", OccurredAt: now.Add(-6 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Accepted", OccurredAt: newestAccepted},
 				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: "Rejected", OccurredAt: now.Add(-2 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.1.0-0.nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now},
 				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: "Accepted", OccurredAt: oldAccepted},
 				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: "Rejected", OccurredAt: now.Add(-3 * time.Hour)},
+				{Kind: payloadv1.Kind, GroupKey: "5.0.0-0.nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now},
 				{Kind: payloadv1.Kind, GroupKey: "4.19-gone", Outcome: "Accepted", OccurredAt: now.Add(-time.Hour)},
 			},
 			wantLen: 1, wantMet: false, wantWindow: "24h", wantMin: 1, wantAccepted: []int{1, 0}, wantStreamMet: []bool{true, false},
+			wantLast: []*time.Time{&newestAccepted, &oldAccepted},
 		},
 		{
 			name: "ignores future payloads",
@@ -421,4 +425,108 @@ func TestPruneAndDisplay(t *testing.T) {
 	ordered := payloadv1.DisplayItems(tieSettings, tied)
 	require.Len(t, ordered, 3)
 	assert.Equal(t, []uint{4, 8, 1}, []uint{ordered[0].ID, ordered[1].ID, ordered[2].ID})
+}
+
+func TestPruneAndDisplayPending(t *testing.T) {
+	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
+	settings := payloadv1.Settings{
+		Window: "24h", MinAccepted: 1, RecentPayloads: 2,
+		Streams: []payloadv1.Stream{
+			{ReleaseController: "amd64", Name: "nightly"},
+			{ReleaseController: "amd64", Name: "ci"},
+		},
+	}
+	row := func(id uint, stream, outcome string, offset time.Duration) types.SLOWorkspaceItem {
+		return types.SLOWorkspaceItem{
+			Model: gorm.Model{ID: id}, GroupKey: stream, Outcome: outcome, OccurredAt: now.Add(offset),
+		}
+	}
+	lowerIDPending := row(1, "nightly", payloadv1.OutcomePending, -30*time.Hour)
+	latestRejected := row(2, "nightly", payloadv1.OutcomeRejected, -31*time.Hour)
+	previousRejected := row(3, "nightly", payloadv1.OutcomeRejected, -32*time.Hour)
+	oldRejected := row(4, "nightly", payloadv1.OutcomeRejected, -33*time.Hour)
+	oldAccepted := row(5, "nightly", payloadv1.OutcomeAccepted, -34*time.Hour)
+	higherIDPending := row(6, "nightly", payloadv1.OutcomePending, -30*time.Hour)
+	oldPending := row(7, "nightly", payloadv1.OutcomePending, -36*time.Hour)
+	stalePendingOnly := row(8, "ci", payloadv1.OutcomePending, -48*time.Hour)
+	unwatchedPending := row(9, "removed", payloadv1.OutcomePending, -30*time.Hour)
+	inWindowCompleted := row(10, "nightly", payloadv1.OutcomeRejected, -time.Hour)
+	inWindowPending := row(11, "nightly", payloadv1.OutcomePending, -2*time.Hour)
+	equalTimePending := row(12, "nightly", payloadv1.OutcomePending, -time.Hour)
+	futurePending := row(13, "nightly", payloadv1.OutcomePending, time.Hour)
+
+	for _, test := range []struct {
+		name   string
+		recent int
+		items  []types.SLOWorkspaceItem
+		drop   []uint
+		shown  []uint
+	}{
+		{
+			name:   "higher ID wins pending tie without using a completed slot",
+			recent: 2,
+			items: []types.SLOWorkspaceItem{
+				lowerIDPending, latestRejected, previousRejected, oldRejected, oldAccepted,
+				higherIDPending, oldPending, stalePendingOnly, unwatchedPending,
+			},
+			drop:  []uint{lowerIDPending.ID, oldRejected.ID, oldPending.ID, unwatchedPending.ID},
+			shown: []uint{higherIDPending.ID, latestRejected.ID, previousRejected.ID, stalePendingOnly.ID},
+		},
+		{
+			name:   "stale pending-only row is retained and displayed outside the window",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{stalePendingOnly},
+			shown:  []uint{stalePendingOnly.ID},
+		},
+		{
+			name:   "completed history keeps the legacy display cap",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{latestRejected, previousRejected, oldRejected, oldAccepted},
+			drop:   []uint{oldRejected.ID},
+			shown:  []uint{latestRejected.ID, previousRejected.ID},
+		},
+		{
+			name:   "only the newest pending row displays despite older pending being retained",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{inWindowPending, futurePending, inWindowCompleted},
+			shown:  []uint{futurePending.ID, inWindowCompleted.ID},
+		},
+		{
+			name:   "superseded pending row is retained but hidden within the window",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{inWindowPending, inWindowCompleted},
+			shown:  []uint{inWindowCompleted.ID},
+		},
+		{
+			name:   "superseded pending row is pruned outside the window",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{higherIDPending, inWindowCompleted},
+			drop:   []uint{higherIDPending.ID},
+			shown:  []uint{inWindowCompleted.ID},
+		},
+		{
+			name:   "completed row wins timestamp tie despite its lower ID",
+			recent: 2,
+			items:  []types.SLOWorkspaceItem{equalTimePending, inWindowCompleted},
+			shown:  []uint{inWindowCompleted.ID},
+		},
+		{
+			name:   "future pending row displays with one completed slot",
+			recent: 1,
+			items:  []types.SLOWorkspaceItem{futurePending, latestRejected, previousRejected},
+			drop:   []uint{previousRejected.ID},
+			shown:  []uint{futurePending.ID, latestRejected.ID},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			settings := settings
+			settings.RecentPayloads = test.recent
+			assert.ElementsMatch(t, test.drop, payloadv1.PruneIDs(now, settings, test.items))
+			var shown []uint
+			for _, item := range payloadv1.DisplayItems(settings, test.items) {
+				shown = append(shown, item.ID)
+			}
+			assert.Equal(t, test.shown, shown)
+		})
+	}
 }
