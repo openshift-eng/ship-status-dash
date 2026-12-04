@@ -84,6 +84,9 @@ Then('the {string} stream shows payloads {string} in order', async ({ page }, st
   for (const [index, key] of expected.entries()) {
     await expect(rows.nth(index)).toHaveAttribute('aria-label', key)
   }
+  expect(
+    await rows.evaluateAll((elements) => new Set(elements.map((row) => row.parentElement)).size),
+  ).toBe(1)
 })
 
 Then('the {string} stream has no status tint', async ({ page }, stream) => {
@@ -99,9 +102,10 @@ Then(
   async ({ page }, key) => {
     const row = payloadRow(page, key)
     await expect(row.getByText('Pending', { exact: true })).toBeVisible()
-    await expect(row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })).not.toHaveClass(
-      /MuiChip-color(?:Success|Error|Warning)/,
-    )
+    const phase = row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })
+    await expect(phase).not.toHaveClass(/MuiChip-color(?:Success|Error|Warning)/)
+    await expect(phase.getByTestId('ScheduleIcon')).toBeVisible()
+    await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const payload = row.locator('dd').first()
     await expect(payload.getByText(key, { exact: true })).toBeVisible()
     await expect(payload.getByRole('link', { name: 'Release controller' })).toHaveAttribute(
@@ -120,11 +124,15 @@ Then(
 
 Then('the {string} payload shows the exhausted job link and qualifier', async ({ page }, key) => {
   const row = payloadRow(page, key)
-  await expect(row.getByText('Jobs with exhausted retries')).toBeVisible()
-  await expect(row.getByRole('link', { name: 'exhausted-e2e-job' })).toHaveAttribute(
-    'href',
-    'https://example.com/exhausted-job',
-  )
+  const heading = row.getByRole('button', { name: 'Failed Blocking Jobs with Exhausted Retries' })
+  const job = row.getByRole('link', { name: 'exhausted-e2e-job' })
+  await expect(heading).toHaveAttribute('aria-expanded', 'true')
+  await expect(job).toHaveAttribute('href', 'https://example.com/exhausted-job')
+  await heading.click()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(job).toHaveCount(0)
+  await heading.click()
+  await expect(job).toBeVisible()
   await expect(row.getByRole('link', { name: 'dtk: Failed' })).toHaveAttribute(
     'href',
     'https://example.com/qualifier/driver-toolkit',
@@ -141,7 +149,9 @@ Then('the {string} payload shows its investigation link', async ({ page }, key) 
 Then('the {string} payload shows no job verdict', async ({ page }, key) => {
   const row = payloadRow(page, key)
   await expect(row.getByRole('img', { name: 'No failed blocking jobs' })).toHaveCount(0)
-  await expect(row.getByText('Jobs with exhausted retries')).toHaveCount(0)
+  await expect(
+    row.getByRole('button', { name: 'Failed Blocking Jobs with Exhausted Retries' }),
+  ).toHaveCount(0)
   await expect(row.getByRole('list')).toHaveCount(0)
 })
 

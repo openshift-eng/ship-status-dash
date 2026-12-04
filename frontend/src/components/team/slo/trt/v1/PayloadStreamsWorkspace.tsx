@@ -1,6 +1,7 @@
 import CheckCircle from '@mui/icons-material/CheckCircle'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
+import Schedule from '@mui/icons-material/Schedule'
 import { Box, Button, Card, Chip, Link, styled, Tooltip, Typography } from '@mui/material'
 import { useState } from 'react'
 
@@ -116,7 +117,7 @@ const PayloadList = styled(Box)({
   flexDirection: 'column',
 })
 
-type RowTone = 'healthy' | 'down'
+type RowTone = 'healthy' | 'down' | 'pending'
 
 const PayloadArticle = styled('article', {
   shouldForwardProp: (prop) => prop !== 'tone',
@@ -131,6 +132,7 @@ const PayloadArticle = styled('article', {
   margin: tone ? theme.spacing(1, 0) : 0,
   ...(tone === 'healthy' ? getStatusTintStyles(theme, 'Healthy', 1) : {}),
   ...(tone === 'down' ? getStatusTintStyles(theme, 'Down', 1) : {}),
+  ...(tone === 'pending' ? { backgroundColor: theme.palette.action.hover } : {}),
   '@media (max-width: 800px)': {
     gridTemplateColumns: '1fr',
   },
@@ -355,23 +357,32 @@ const failedJobsLabel = (count: number) =>
   `${count} blocking ${count === 1 ? 'job' : 'jobs'} failed`
 
 const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
+  const [jobsOpen, setJobsOpen] = useState(true)
   if (jobs.length === 0) {
     return null
   }
   return (
     <Box>
-      <SectionLabel>Jobs with exhausted retries</SectionLabel>
-      <JobList component="ul">
-        {jobs.map((job) => (
-          <JobRow component="li" key={job.name}>
-            <JobHeading component="h4" variant="subtitle2">
-              <Link href={job.url} target="_blank" rel="noopener noreferrer">
-                {job.name}
-              </Link>
-            </JobHeading>
-          </JobRow>
-        ))}
-      </JobList>
+      <JobsToggle
+        aria-expanded={jobsOpen}
+        startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
+        onClick={() => setJobsOpen((open) => !open)}
+      >
+        Failed Blocking Jobs with Exhausted Retries
+      </JobsToggle>
+      {jobsOpen && (
+        <JobList component="ul">
+          {jobs.map((job) => (
+            <JobRow component="li" key={job.name}>
+              <JobHeading component="h4" variant="subtitle2">
+                <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                  {job.name}
+                </Link>
+              </JobHeading>
+            </JobRow>
+          ))}
+        </JobList>
+      )}
     </Box>
   )
 }
@@ -543,8 +554,13 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
   const finished =
     !isPending && row.details.finished_at ? finishedLabel(row.details.finished_at) : ''
   const clear = !isPending && row.details.jobs.length === 0
-  const tone: RowTone | undefined =
-    row.outcome === OUTCOME_REJECTED ? 'down' : clear ? 'healthy' : undefined
+  const tone: RowTone | undefined = isPending
+    ? 'pending'
+    : row.outcome === OUTCOME_REJECTED
+      ? 'down'
+      : clear
+        ? 'healthy'
+        : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
       <FactPanel>
@@ -570,7 +586,12 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           <FactLabel>Phase</FactLabel>
           <FactValue>
             <PhaseValue>
-              <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
+              <Chip
+                size="small"
+                label={row.outcome}
+                icon={isPending ? <Schedule /> : undefined}
+                color={outcomeChipColor(row.outcome)}
+              />
               {finished && <JobNote component="span">{finished}</JobNote>}
             </PhaseValue>
           </FactValue>
