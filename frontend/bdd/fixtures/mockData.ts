@@ -540,6 +540,7 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
         { release_controller: 'amd64', name: '5.1.0-0.nightly' },
         { release_controller: 'amd64', name: '5.1.0-0.ci' },
         { release_controller: 'amd64', name: '5.0.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.0.0-0.ci' },
       ],
     },
   },
@@ -580,6 +581,19 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
       id: 19,
       item_key: 'previous-nightly-completed',
       group_key: '5.0.0-0.nightly',
+    },
+    {
+      ...mockTRTPayloadItem,
+      id: 20,
+      item_key: 'previous-ci-completed',
+      group_key: '5.0.0-0.ci',
+    },
+    {
+      ...nightlyPending,
+      id: 21,
+      item_key: 'previous-ci-pending',
+      group_key: '5.0.0-0.ci',
+      occurred_at: mockTRTPayloadItem.occurred_at,
     },
   ],
 }

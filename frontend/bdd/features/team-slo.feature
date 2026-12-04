@@ -85,6 +85,7 @@ Feature: Team SLO workspace
     Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-rejected, nightly-states" in order
     And the "5.1.0-0.ci" stream shows payloads "ci-pending" in order
     And the "5.0.0-0.nightly" stream shows payloads "previous-nightly-completed" in order
+    And the "5.0.0-0.ci" stream shows payloads "previous-ci-completed" in order
     And the "5.1.0-0.ci" stream has no status tint
     And the "nightly-pending" payload has a neutral Pending phase and a release controller link
     And the "ci-pending" payload has a neutral Pending phase and a release controller link

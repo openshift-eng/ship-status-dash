@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -102,17 +103,20 @@ func sortNewestFirst(rows []types.SLOWorkspaceItem) {
 }
 
 func pendingThenRecentCompleted(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
+	firstCompleted := slices.IndexFunc(sorted, func(item types.SLOWorkspaceItem) bool {
+		return item.Outcome != OutcomePending
+	})
+	if firstCompleted < 0 {
+		firstCompleted = len(sorted)
+	}
 	var rows []types.SLOWorkspaceItem
-	if len(sorted) > 0 && sorted[0].Outcome == OutcomePending {
+	if firstCompleted > 0 && (firstCompleted == len(sorted) || sorted[0].OccurredAt.After(sorted[firstCompleted].OccurredAt)) {
 		rows = append(rows, sorted[0])
 	}
 	completed := 0
-	for _, item := range sorted {
+	for _, item := range sorted[firstCompleted:] {
 		if item.Outcome == OutcomePending {
 			continue
-		}
-		if completed == 0 && len(rows) > 0 && !rows[0].OccurredAt.After(item.OccurredAt) {
-			rows = nil
 		}
 		rows = append(rows, item)
 		completed++

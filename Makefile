@@ -55,7 +55,7 @@ _uvx_env = $(if $(filter true,$(CI)),UV_CACHE_DIR=/tmp/uv-cache UV_TOOL_DIR=/tmp
 apm:
 	@command -v uvx >/dev/null || (echo "uvx not found; install uv (see .devcontainer/Dockerfile)" >&2 && exit 1)
 	$(_uvx_env) uvx --from apm-cli@0.35.0 apm install
-	$(_uvx_env) uvx --from apm-cli@0.35.0 apm compile
+	$(_uvx_env) uvx --from apm-cli@0.35.0 apm compile --force-instructions
 
 APM_GENERATED_FILES := .agents .claude .cursor .gemini .opencode AGENTS.md CLAUDE.md GEMINI.md apm.lock.yaml frontend/AGENTS.md frontend/CLAUDE.md mcp/AGENTS.md mcp/CLAUDE.md ship-status-dev/AGENTS.md ship-status-dev/CLAUDE.md
 

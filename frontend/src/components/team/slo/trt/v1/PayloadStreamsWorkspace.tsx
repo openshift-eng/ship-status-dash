@@ -29,18 +29,21 @@ const OUTCOME_PENDING = 'Pending'
 const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
 
-const newestFirst = (a: SLOItem, b: SLOItem) =>
-  new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime()
+const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
+
+const newestFirst = (first: SLOItem, second: SLOItem) => occurredAt(second) - occurredAt(first)
 
 const streamPayloads = (rows: SLOItem[], stream: string, recent: number) => {
   const streamRows = rows.filter((item) => item.group_key === stream)
   const completed = streamRows.filter((item) => item.outcome !== OUTCOME_PENDING).sort(newestFirst)
   const pending = streamRows
     .filter((item) => item.outcome === OUTCOME_PENDING)
-    .sort((a, b) => newestFirst(a, b) || b.id - a.id)[0]
+    .sort((first, second) => newestFirst(first, second) || second.id - first.id)[0]
+  const newestCompleted = completed[0]
+  const pendingIsNewer =
+    pending && (!newestCompleted || occurredAt(pending) > occurredAt(newestCompleted))
   return {
-    pending:
-      pending && (!completed[0] || newestFirst(pending, completed[0]) < 0) ? pending : undefined,
+    pending: pendingIsNewer ? pending : undefined,
     completed: completed.slice(0, recent),
   }
 }
