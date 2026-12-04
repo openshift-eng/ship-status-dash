@@ -124,7 +124,10 @@ Then(
 
 Then('the {string} payload shows the exhausted job link and qualifier', async ({ page }, key) => {
   const row = payloadRow(page, key)
-  const heading = row.getByRole('button', { name: 'Failed Blocking Jobs with Exhausted Retries' })
+  const heading = row.getByRole('button', {
+    name: 'Failed blocking jobs with exhausted retries',
+    exact: true,
+  })
   const job = row.getByRole('link', { name: 'exhausted-e2e-job' })
   await expect(heading).toHaveAttribute('aria-expanded', 'true')
   await expect(job).toHaveAttribute('href', 'https://example.com/exhausted-job')
@@ -150,7 +153,10 @@ Then('the {string} payload shows no job verdict', async ({ page }, key) => {
   const row = payloadRow(page, key)
   await expect(row.getByRole('img', { name: 'No failed blocking jobs' })).toHaveCount(0)
   await expect(
-    row.getByRole('button', { name: 'Failed Blocking Jobs with Exhausted Retries' }),
+    row.getByRole('button', {
+      name: 'Failed blocking jobs with exhausted retries',
+      exact: true,
+    }),
   ).toHaveCount(0)
   await expect(row.getByRole('list')).toHaveCount(0)
 })

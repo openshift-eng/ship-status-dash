@@ -368,7 +368,7 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
         startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
         onClick={() => setJobsOpen((open) => !open)}
       >
-        Failed Blocking Jobs with Exhausted Retries
+        Failed blocking jobs with exhausted retries
       </JobsToggle>
       {jobsOpen && (
         <JobList component="ul">
