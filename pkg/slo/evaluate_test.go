@@ -427,7 +427,7 @@ func TestPruneAndDisplay(t *testing.T) {
 	assert.Equal(t, []uint{4, 8, 1}, []uint{ordered[0].ID, ordered[1].ID, ordered[2].ID})
 }
 
-func TestPendingDoesNotUseCompletedHistorySlots(t *testing.T) {
+func TestPruneAndDisplayPending(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	settings := payloadv1.Settings{
 		Window: "24h", MinAccepted: 1, RecentPayloads: 2,
@@ -438,19 +438,49 @@ func TestPendingDoesNotUseCompletedHistorySlots(t *testing.T) {
 	}
 	items := []types.SLOWorkspaceItem{
 		{Model: gorm.Model{ID: 1}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
-		{Model: gorm.Model{ID: 2}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-31 * time.Hour)},
-		{Model: gorm.Model{ID: 3}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-32 * time.Hour)},
-		{Model: gorm.Model{ID: 4}, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-33 * time.Hour)},
-		{Model: gorm.Model{ID: 5}, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-34 * time.Hour)},
+		{Model: gorm.Model{ID: 2}, GroupKey: "nightly", Outcome: payloadv1.OutcomeRejected, OccurredAt: now.Add(-31 * time.Hour)},
+		{Model: gorm.Model{ID: 3}, GroupKey: "nightly", Outcome: payloadv1.OutcomeRejected, OccurredAt: now.Add(-32 * time.Hour)},
+		{Model: gorm.Model{ID: 4}, GroupKey: "nightly", Outcome: payloadv1.OutcomeRejected, OccurredAt: now.Add(-33 * time.Hour)},
+		{Model: gorm.Model{ID: 5}, GroupKey: "nightly", Outcome: payloadv1.OutcomeAccepted, OccurredAt: now.Add(-34 * time.Hour)},
 		{Model: gorm.Model{ID: 6}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
 		{Model: gorm.Model{ID: 7}, GroupKey: "nightly", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-36 * time.Hour)},
 		{Model: gorm.Model{ID: 8}, GroupKey: "ci", Outcome: payloadv1.OutcomePending, OccurredAt: now},
 		{Model: gorm.Model{ID: 9}, GroupKey: "removed", Outcome: payloadv1.OutcomePending, OccurredAt: now.Add(-30 * time.Hour)},
 	}
-	assert.ElementsMatch(t, []uint{1, 4, 7, 9}, payloadv1.PruneIDs(now, settings, items))
-	var shown []uint
-	for _, item := range payloadv1.DisplayItems(settings, items) {
-		shown = append(shown, item.ID)
+	newestCompleted := items[1]
+	newestCompleted.OccurredAt = now.Add(-time.Hour)
+	olderPending := items[0]
+	olderPending.OccurredAt = now.Add(-2 * time.Hour)
+	tiedPending := items[5]
+	tiedPending.OccurredAt = newestCompleted.OccurredAt
+	futurePending := items[5]
+	futurePending.OccurredAt = now.Add(time.Hour)
+
+	for _, test := range []struct {
+		name   string
+		recent int
+		items  []types.SLOWorkspaceItem
+		drop   []uint
+		shown  []uint
+	}{
+		{"pending tie and completed history", 2, items, []uint{1, 4, 7, 9}, []uint{6, 2, 3, 8}},
+		{"pending only", 2, items[7:8], nil, []uint{8}},
+		{"completed only", 2, items[1:5], []uint{4}, []uint{2, 3}},
+		{"older pending within window", 2, []types.SLOWorkspaceItem{olderPending, futurePending, newestCompleted}, nil, []uint{6, 2}},
+		{"superseded pending retained in window", 2, []types.SLOWorkspaceItem{olderPending, newestCompleted}, nil, []uint{2}},
+		{"superseded pending pruned outside window", 2, []types.SLOWorkspaceItem{items[5], newestCompleted}, []uint{6}, []uint{2}},
+		{"completed wins timestamp tie", 2, []types.SLOWorkspaceItem{tiedPending, newestCompleted}, nil, []uint{2}},
+		{"future pending with one completed slot", 1, []types.SLOWorkspaceItem{futurePending, items[1], items[2]}, []uint{3}, []uint{6, 2}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			settings := settings
+			settings.RecentPayloads = test.recent
+			assert.ElementsMatch(t, test.drop, payloadv1.PruneIDs(now, settings, test.items))
+			var shown []uint
+			for _, item := range payloadv1.DisplayItems(settings, test.items) {
+				shown = append(shown, item.ID)
+			}
+			assert.Equal(t, test.shown, shown)
+		})
 	}
-	assert.Equal(t, []uint{6, 2, 3, 8}, shown)
 }

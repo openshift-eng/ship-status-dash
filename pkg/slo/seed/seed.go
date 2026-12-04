@@ -22,9 +22,6 @@ const (
 	// OutageDescription is the sample TRT incident created with the workspace.
 	OutageDescription = "aws-ovn-upgrade blocking nightlies"
 
-	outcomeAccepted = "Accepted"
-	outcomeRejected = "Rejected"
-
 	upgradeJob = "e2e-aws-ovn-upgrade"
 	metalJob   = "e2e-metal-ipi-ovn-serial"
 
@@ -146,7 +143,7 @@ func buildSeed(now time.Time, team string, streams []payloadv1.Stream, recent in
 		}
 	}
 	if len(streams) > 0 {
-		item, err := itemFor(now, team, streams[0], payloadSpec{ago: PruneCandidateAgo, outcome: outcomeRejected})
+		item, err := itemFor(now, team, streams[0], payloadSpec{ago: PruneCandidateAgo, outcome: payloadv1.OutcomeRejected})
 		if err != nil {
 			return nil, err
 		}
@@ -174,13 +171,13 @@ func recentRejectSpecs(n int) []payloadSpec {
 	sharedUpgrade.LaterPass = &payloadv1.LaterPass{}
 	sharedMetal := failedJob(metalJob, "Serial suite timed out.", noteDisruptionID)
 	singleUpgrade := failedJob(upgradeJob, "7/7 children disrupted.", noteDisruptionID)
-	withPass := specWithJobs(2*time.Hour, outcomeRejected, true, sharedUpgrade, sharedMetal)
+	withPass := specWithJobs(2*time.Hour, payloadv1.OutcomeRejected, true, sharedUpgrade, sharedMetal)
 	withPass.itemNote = "OVN disruption is blocking this payload. The metal failure looks related."
 	specs := []payloadSpec{
 		withPass,
 		{
 			ago:      4 * time.Hour,
-			outcome:  outcomeRejected,
+			outcome:  payloadv1.OutcomeRejected,
 			analysis: true,
 			jobs: []payloadv1.PayloadJob{
 				failedJob(upgradeJob, "7/7 children disrupted."),
@@ -189,16 +186,16 @@ func recentRejectSpecs(n int) []payloadSpec {
 				failedJob("e2e-aws-ovn-serial", "Disruption above the allowed budget."),
 			},
 		},
-		{ago: 6 * time.Hour, outcome: outcomeAccepted},
-		specWithJobs(12*time.Hour, outcomeRejected, true, singleUpgrade),
-		{ago: 20 * time.Hour, outcome: outcomeAccepted},
+		{ago: 6 * time.Hour, outcome: payloadv1.OutcomeAccepted},
+		specWithJobs(12*time.Hour, payloadv1.OutcomeRejected, true, singleUpgrade),
+		{ago: 20 * time.Hour, outcome: payloadv1.OutcomeAccepted},
 	}
 	// The leading rows are the demo rejects. recent_payloads is often 2, which
 	// would drop the accept that keeps this stream met. Keep that accept.
 	fitted := fitSpecs(specs, n, 2)
 	if !specsIncludeAccept(fitted) {
 		for _, spec := range specs {
-			if spec.outcome == outcomeAccepted {
+			if spec.outcome == payloadv1.OutcomeAccepted {
 				fitted = append(fitted, spec)
 				break
 			}
@@ -209,7 +206,7 @@ func recentRejectSpecs(n int) []payloadSpec {
 
 func specsIncludeAccept(specs []payloadSpec) bool {
 	for _, spec := range specs {
-		if spec.outcome == outcomeAccepted {
+		if spec.outcome == payloadv1.OutcomeAccepted {
 			return true
 		}
 	}
@@ -220,11 +217,11 @@ func metSpecs(n int, acceptAgo time.Duration) []payloadSpec {
 	upgrade := failedJob(upgradeJob, "Same disruption as TRT-4120. Not infra.")
 	metal := failedJob(metalJob, "Likely flake. Watching next payload.")
 	specs := []payloadSpec{
-		{ago: acceptAgo, outcome: outcomeAccepted},
-		{ago: acceptAgo + 6*time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{upgrade, metal}, analysis: true},
-		{ago: acceptAgo + 10*time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
-		{ago: acceptAgo + 14*time.Hour, outcome: outcomeAccepted},
-		{ago: acceptAgo + 16*time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{metal}, analysis: true},
+		{ago: acceptAgo, outcome: payloadv1.OutcomeAccepted},
+		{ago: acceptAgo + 6*time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{upgrade, metal}, analysis: true},
+		{ago: acceptAgo + 10*time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
+		{ago: acceptAgo + 14*time.Hour, outcome: payloadv1.OutcomeAccepted},
+		{ago: acceptAgo + 16*time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{metal}, analysis: true},
 	}
 	return applyStreaks(fitSpecs(specs, n, 1))
 }
@@ -236,22 +233,22 @@ func missSpecs(n int) []payloadSpec {
 	upgrade := failedJob(upgradeJob, "Backport candidate. Waiting on 5.1 fix.")
 	metal := failedJob(metalJob, "Likely flake. Watching next payload.")
 	rejects := []payloadSpec{
-		{ago: 3 * time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
-		{ago: 9 * time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
-		{ago: 15 * time.Hour, outcome: outcomeRejected},
-		{ago: 21 * time.Hour, outcome: outcomeRejected, jobs: []payloadv1.PayloadJob{metal}, analysis: true},
+		{ago: 3 * time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
+		{ago: 9 * time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{upgrade}, analysis: true},
+		{ago: 15 * time.Hour, outcome: payloadv1.OutcomeRejected},
+		{ago: 21 * time.Hour, outcome: payloadv1.OutcomeRejected, jobs: []payloadv1.PayloadJob{metal}, analysis: true},
 	}
 	for len(rejects) < n-1 {
 		rejects = append(rejects, payloadSpec{
 			ago:     time.Duration(3+6*len(rejects)) * time.Hour,
-			outcome: outcomeRejected,
+			outcome: payloadv1.OutcomeRejected,
 		})
 	}
 	if n == 1 {
-		return []payloadSpec{{ago: 32 * time.Hour, outcome: outcomeAccepted}}
+		return []payloadSpec{{ago: 32 * time.Hour, outcome: payloadv1.OutcomeAccepted}}
 	}
 	out := append([]payloadSpec{}, rejects[:n-1]...)
-	out = append(out, payloadSpec{ago: 32 * time.Hour, outcome: outcomeAccepted})
+	out = append(out, payloadSpec{ago: 32 * time.Hour, outcome: payloadv1.OutcomeAccepted})
 	return applyStreaks(out)
 }
 
@@ -264,7 +261,7 @@ func fitSpecs(specs []payloadSpec, n, keep int) []payloadSpec {
 	for len(specs) < n {
 		specs = append(specs, payloadSpec{
 			ago:     specs[len(specs)-1].ago + 4*time.Hour,
-			outcome: outcomeRejected,
+			outcome: payloadv1.OutcomeRejected,
 		})
 	}
 	return specs[:n]
@@ -368,7 +365,7 @@ func newestRejected(seeded []seededItem, stream string) int {
 	found := -1
 	for i := range seeded {
 		item := seeded[i].item
-		if item.GroupKey != stream || item.Outcome != outcomeRejected {
+		if item.GroupKey != stream || item.Outcome != payloadv1.OutcomeRejected {
 			continue
 		}
 		if found < 0 || item.OccurredAt.After(seeded[found].item.OccurredAt) {
@@ -477,7 +474,7 @@ func applyStreaks(specs []payloadSpec) []payloadSpec {
 	if len(specs) == 0 {
 		return specs
 	}
-	if specs[0].outcome == outcomeAccepted {
+	if specs[0].outcome == payloadv1.OutcomeAccepted {
 		for i := range specs {
 			for j := range specs[i].jobs {
 				specs[i].jobs[j].RecurringCount = nil
@@ -490,7 +487,7 @@ func applyStreaks(specs []payloadSpec) []payloadSpec {
 			name := specs[i].jobs[j].Name
 			count := 0
 			for k := i; k < len(specs); k++ {
-				if specs[k].outcome == outcomeAccepted || !jobFailed(specs[k], name) {
+				if specs[k].outcome == payloadv1.OutcomeAccepted || !jobFailed(specs[k], name) {
 					break
 				}
 				count++

@@ -121,6 +121,7 @@ func TestE2E_TeamSLO(t *testing.T) {
 		t.Run("RejectsIncompleteDetails", testTRTPayloadStreamsRejectsIncompleteDetails(client))
 		t.Run("Qualifiers", testTRTPayloadQualifiers(client))
 		t.Run("Upsert", testTRTPayloadStreamsUpsert(client))
+		t.Run("PendingToAccepted", testTRTPayloadStreamsPendingToAccepted(client))
 		t.Run("Evaluation", testTRTPayloadStreamsEvaluation(client))
 		t.Run("ReplaceAndLink", testTRTPayloadStreamsReplaceAndLink(client))
 		t.Run("Prune", testTRTPayloadStreamsPrune(client))
@@ -360,6 +361,32 @@ func testTRTPayloadStreamsUpsert(client *TestHTTPClient) func(*testing.T) {
 		require.NotNil(t, storedB)
 		assert.Equal(t, 4, jobRecurringCount(t, storedB.Details))
 		assert.Equal(t, 2, jobRecurringCount(t, first.Details))
+	}
+}
+
+func testTRTPayloadStreamsPendingToAccepted(client *TestHTTPClient) func(*testing.T) {
+	return func(t *testing.T) {
+		deleteWorkspaceItems(t, client)
+		t.Cleanup(func() { deleteWorkspaceItems(t, client) })
+
+		const key = "e2e-pending-to-accepted"
+		occurred := time.Now().UTC()
+		details := json.RawMessage(`{"payload_url":"https://example.com/payload","jobs":[]}`)
+		published := putSLOItemChai(t, client, mustSLOItemBody(t, key, trtStreamNightly, payloadv1.OutcomePending, occurred, "", details))
+		view := getTeamSLO(t, client)
+		require.Len(t, view.Items, 1)
+		assert.Equal(t, key, view.Items[0].ItemKey)
+		assert.Equal(t, published.ID, view.Items[0].ID)
+		assert.Equal(t, payloadv1.OutcomePending, view.Items[0].Outcome)
+		assert.Zero(t, streamByKey(t, view.Evaluations[0], trtStreamNightly).Accepted)
+
+		putSLOItemChai(t, client, mustSLOItemBody(t, key, trtStreamNightly, payloadv1.OutcomeAccepted, occurred, "", details))
+		view = getTeamSLO(t, client)
+		require.Len(t, view.Items, 1)
+		assert.Equal(t, key, view.Items[0].ItemKey)
+		assert.Equal(t, published.ID, view.Items[0].ID)
+		assert.Equal(t, payloadv1.OutcomeAccepted, view.Items[0].Outcome)
+		assert.Equal(t, 1, streamByKey(t, view.Evaluations[0], trtStreamNightly).Accepted)
 	}
 }
 

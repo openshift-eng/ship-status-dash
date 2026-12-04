@@ -45,11 +45,8 @@ func TestSLOWorkspaceRepositoryIsolation(t *testing.T) {
 	repo := NewGORMSLOWorkspaceRepository(db)
 	kind := "payload_streams"
 
-	pending := sloRow("TRT", kind, "same", "trt")
-	pending.Outcome = "Pending"
-	trt, err := repo.UpsertItem(pending)
+	trt, err := repo.UpsertItem(sloRow("TRT", kind, "same", "trt"))
 	require.NoError(t, err)
-	assert.Equal(t, "Pending", trt.Outcome)
 	other, err := repo.UpsertItem(sloRow("Widget", kind, "same", "widget"))
 	require.NoError(t, err)
 	otherKind, err := repo.UpsertItem(sloRow("TRT", "other_kind", "same", "other-kind"))

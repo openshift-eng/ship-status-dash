@@ -84,9 +84,12 @@ Feature: Team SLO workspace
     When I open the TRT team SLO page with pending payloads
     Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-rejected, nightly-states" in order
     And the "5.1.0-0.ci" stream shows payloads "ci-pending" in order
+    And the "5.0.0-0.nightly" stream shows payloads "previous-nightly-completed" in order
+    And the "5.1.0-0.ci" stream has no status tint
     And the "nightly-pending" payload has a neutral Pending phase and a release controller link
     And the "ci-pending" payload has a neutral Pending phase and a release controller link
     And the "nightly-pending" payload shows the exhausted job link and qualifier
+    And the "nightly-pending" payload shows its investigation link
     And the "ci-pending" payload shows no job verdict
     And I should see an Edit button for "nightly-rejected"
 

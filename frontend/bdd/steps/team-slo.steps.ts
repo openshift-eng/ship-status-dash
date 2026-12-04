@@ -86,10 +86,18 @@ Then('the {string} stream shows payloads {string} in order', async ({ page }, st
   }
 })
 
+Then('the {string} stream has no status tint', async ({ page }, stream) => {
+  const well = page.locator(`[id="stream-${stream}"]`)
+  await expect(well).toBeVisible()
+  expect(await well.evaluate((element) => getComputedStyle(element, '::before').content)).toBe(
+    'none',
+  )
+})
+
 Then(
   'the {string} payload has a neutral Pending phase and a release controller link',
   async ({ page }, key) => {
-    const row = page.getByRole('article', { name: key, exact: true })
+    const row = payloadRow(page, key)
     await expect(row.getByText('Pending', { exact: true })).toBeVisible()
     await expect(row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })).not.toHaveClass(
       /MuiChip-color(?:Success|Error|Warning)/,
@@ -101,6 +109,8 @@ Then(
       `https://example.com/${key}`,
     )
     await expect(row.getByRole('link', { name: 'Payload agent' })).toHaveCount(0)
+    await expect(row.getByText('Note', { exact: true })).toHaveCount(0)
+    await expect(row.getByTestId('markdown-content')).toHaveCount(0)
     await expect(
       row.getByText(/Finished|Root causes|Payload Streak|Later passed|Synthetic/),
     ).toHaveCount(0)
@@ -109,7 +119,7 @@ Then(
 )
 
 Then('the {string} payload shows the exhausted job link and qualifier', async ({ page }, key) => {
-  const row = page.getByRole('article', { name: key, exact: true })
+  const row = payloadRow(page, key)
   await expect(row.getByText('Jobs with exhausted retries')).toBeVisible()
   await expect(row.getByRole('link', { name: 'exhausted-e2e-job' })).toHaveAttribute(
     'href',
@@ -121,8 +131,15 @@ Then('the {string} payload shows the exhausted job link and qualifier', async ({
   )
 })
 
+Then('the {string} payload shows its investigation link', async ({ page }, key) => {
+  await expect(payloadRow(page, key).getByRole('link', { name: 'other' })).toHaveAttribute(
+    'href',
+    'https://example.com/pending-investigation',
+  )
+})
+
 Then('the {string} payload shows no job verdict', async ({ page }, key) => {
-  const row = page.getByRole('article', { name: key, exact: true })
+  const row = payloadRow(page, key)
   await expect(row.getByRole('img', { name: 'No failed blocking jobs' })).toHaveCount(0)
   await expect(row.getByText('Jobs with exhausted retries')).toHaveCount(0)
   await expect(row.getByRole('list')).toHaveCount(0)
@@ -192,6 +209,9 @@ Then('the payload note should wrap within its value column', async ({ page }) =>
   await expect(note).toBeVisible()
   expect(await note.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
+
+const payloadRow = (page: Page, itemKey: string) =>
+  page.getByRole('article', { name: itemKey, exact: true })
 
 const payloadFacts = (page: Page, itemKey: string) =>
   page.getByText(itemKey, { exact: true }).locator('xpath=ancestor::dl')

@@ -510,7 +510,7 @@ const nightlyPending: SLOItem = {
   id: 12,
   item_key: 'nightly-pending',
   outcome: 'Pending',
-  occurred_at: new Date(Date.parse(trtOccurredAt) - 60_000).toISOString(),
+  occurred_at: new Date(Date.parse(trtOccurredAt) + 60_000).toISOString(),
   details: {
     ...mockTRTPayloadItem.details,
     payload_url: 'https://example.com/nightly-pending',
@@ -524,7 +524,7 @@ const nightlyPending: SLOItem = {
       },
     ],
   },
-  links: [],
+  links: [{ ID: 12, url: 'https://example.com/pending-investigation', link_type: 'other' }],
 }
 
 export const mockTRTPendingTeamSLO: TeamSLO = {
@@ -539,6 +539,7 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
       streams: [
         { release_controller: 'amd64', name: '5.1.0-0.nightly' },
         { release_controller: 'amd64', name: '5.1.0-0.ci' },
+        { release_controller: 'amd64', name: '5.0.0-0.nightly' },
       ],
     },
   },
@@ -550,7 +551,6 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
       item_key: 'nightly-pending-older',
       occurred_at: '2026-01-01T00:00:00Z',
     },
-    { ...nightlyPending, id: 15, item_key: 'nightly-rejected', occurred_at: trtOccurredAt },
     nightlyPending,
     ...mockTRTTeamSLO.items,
     {
@@ -566,6 +566,20 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
       group_key: '5.1.0-0.ci',
       details: { payload_url: 'https://example.com/ci-pending', jobs: [] },
       notes: '',
+      links: [],
+    },
+    {
+      ...nightlyPending,
+      id: 18,
+      item_key: 'previous-nightly-pending',
+      group_key: '5.0.0-0.nightly',
+      occurred_at: new Date(Date.parse(trtOccurredAt) - 60_000).toISOString(),
+    },
+    {
+      ...mockTRTPayloadItem,
+      id: 19,
+      item_key: 'previous-nightly-completed',
+      group_key: '5.0.0-0.nightly',
     },
   ],
 }

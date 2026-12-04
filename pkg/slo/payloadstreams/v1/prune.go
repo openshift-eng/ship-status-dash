@@ -9,9 +9,6 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-// OutcomePending identifies an in-flight payload.
-const OutcomePending = "Pending"
-
 // PruneIDs returns item IDs outside the configured window and display set.
 // The newest Accepted row for each watched stream is also kept.
 // Rows for streams no longer in the watched list follow the global window only.
@@ -53,31 +50,31 @@ func pruneStream(now, cutoff time.Time, recent int, items []types.SLOWorkspaceIt
 	}
 	sorted := append([]types.SLOWorkspaceItem(nil), items...)
 	sortNewestFirst(sorted)
-	keep := map[uint]bool{}
-	for _, item := range recentStreamItems(sorted, recent) {
-		keep[item.ID] = true
+	keep := sets.New[uint]()
+	for _, item := range pendingThenRecentCompleted(sorted, recent) {
+		keep.Insert(item.ID)
 	}
 	for _, item := range sorted {
 		if !item.OccurredAt.Before(cutoff) {
-			keep[item.ID] = true
+			keep.Insert(item.ID)
 		}
 	}
 	for _, item := range sorted {
-		if item.Outcome == "Accepted" && !item.OccurredAt.After(now) {
-			keep[item.ID] = true
+		if item.Outcome == OutcomeAccepted && !item.OccurredAt.After(now) {
+			keep.Insert(item.ID)
 			break
 		}
 	}
 	var drop []uint
 	for _, item := range items {
-		if !keep[item.ID] {
+		if !keep.Has(item.ID) {
 			drop = append(drop, item.ID)
 		}
 	}
 	return drop
 }
 
-// DisplayItems returns the newest pending row followed by the recent completed rows per watched stream.
+// DisplayItems returns the recent completed rows per watched stream, preceded by a newer pending row if present.
 func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLOWorkspaceItem {
 	byStream := map[string][]types.SLOWorkspaceItem{}
 	for _, item := range items {
@@ -87,7 +84,7 @@ func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLO
 	for _, stream := range settings.Streams {
 		rows := byStream[stream.Name]
 		sortNewestFirst(rows)
-		out = append(out, recentStreamItems(rows, settings.RecentPayloads)...)
+		out = append(out, pendingThenRecentCompleted(rows, settings.RecentPayloads)...)
 	}
 	if out == nil {
 		out = []types.SLOWorkspaceItem{}
@@ -104,21 +101,23 @@ func sortNewestFirst(rows []types.SLOWorkspaceItem) {
 	})
 }
 
-func recentStreamItems(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
+func pendingThenRecentCompleted(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
 	var rows []types.SLOWorkspaceItem
+	if len(sorted) > 0 && sorted[0].Outcome == OutcomePending {
+		rows = append(rows, sorted[0])
+	}
+	completed := 0
 	for _, item := range sorted {
 		if item.Outcome == OutcomePending {
-			rows = append(rows, item)
-			break
+			continue
 		}
-	}
-	for _, item := range sorted {
-		if recent == 0 {
-			break
+		if completed == 0 && len(rows) > 0 && !rows[0].OccurredAt.After(item.OccurredAt) {
+			rows = nil
 		}
-		if item.Outcome != OutcomePending {
-			rows = append(rows, item)
-			recent--
+		rows = append(rows, item)
+		completed++
+		if completed == recent {
+			break
 		}
 	}
 	return rows
