@@ -40,7 +40,7 @@ RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then LINT_ARCH="arm64"; else LINT_ARCH="amd64"; fi && \
     rpm -i "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${LINT_ARCH}.rpm"
 
-ARG GH_VERSION=2.106.0
+ARG GH_VERSION=2.106.1
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then GH_ARCH="arm64"; else GH_ARCH="amd64"; fi && \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${GH_ARCH}.tar.gz" \
@@ -67,7 +67,7 @@ ENV GOTOOLCHAIN=auto
 ENV PATH="/home/vscode/.local/bin:${GOPATH}/bin:/usr/local/go/bin:${PATH}"
 
 # uv/uvx for `make apm` — pinned copy from Astral image (no curl|sh installer)
-ARG UV_VERSION=0.7.13
+ARG UV_VERSION=0.7.22
 COPY --from=ghcr.io/astral-sh/uv:${UV_VERSION} /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:${UV_VERSION} /uvx /usr/local/bin/uvx
 RUN uv --version && uvx --version
@@ -78,7 +78,7 @@ RUN npx playwright@1.62.1 install chromium
 
 RUN go install gotest.tools/gotestsum@latest
 
-ARG PROMETHEUS_VERSION=3.4.1
+ARG PROMETHEUS_VERSION=3.16.0
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then PROM_ARCH="arm64"; else PROM_ARCH="amd64"; fi && \
     wget -q "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-${PROM_ARCH}.tar.gz" -O /tmp/prometheus.tar.gz && \

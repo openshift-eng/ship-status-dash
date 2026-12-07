@@ -3,7 +3,7 @@ set -eu
 
 echo "==> Installing Go IDE tools..."
 go install golang.org/x/tools/gopls@v0.21.1
-go install github.com/go-delve/delve/cmd/dlv@v1.27.1
+go install github.com/go-delve/delve/cmd/dlv@v1.27.2
 go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
 
 echo "==> Downloading Go module dependencies..."
