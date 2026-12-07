@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -9,8 +10,8 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-// PruneIDs returns item IDs outside the configured window and outside the last-N set.
-// The newest Accepted row for each watched stream is kept.
+// PruneIDs returns item IDs outside the configured window and display set.
+// The newest Accepted row for each watched stream is also kept.
 // Rows for streams no longer in the watched list follow the global window only.
 func PruneIDs(now time.Time, settings Settings, items []types.SLOWorkspaceItem) []uint {
 	settings.resolveStreamDefaults()
@@ -49,34 +50,32 @@ func pruneStream(now, cutoff time.Time, recent int, items []types.SLOWorkspaceIt
 		return nil
 	}
 	sorted := append([]types.SLOWorkspaceItem(nil), items...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].OccurredAt.Equal(sorted[j].OccurredAt) {
-			return sorted[i].ID > sorted[j].ID
-		}
-		return sorted[i].OccurredAt.After(sorted[j].OccurredAt)
-	})
-	keep := map[uint]bool{}
-	for i, item := range sorted {
-		if i < recent || !item.OccurredAt.Before(cutoff) {
-			keep[item.ID] = true
+	sortNewestFirst(sorted)
+	keep := sets.New[uint]()
+	for _, item := range pendingThenRecentCompleted(sorted, recent) {
+		keep.Insert(item.ID)
+	}
+	for _, item := range sorted {
+		if !item.OccurredAt.Before(cutoff) {
+			keep.Insert(item.ID)
 		}
 	}
 	for _, item := range sorted {
-		if item.Outcome == "Accepted" && !item.OccurredAt.After(now) {
-			keep[item.ID] = true
+		if item.Outcome == OutcomeAccepted && !item.OccurredAt.After(now) {
+			keep.Insert(item.ID)
 			break
 		}
 	}
 	var drop []uint
 	for _, item := range items {
-		if !keep[item.ID] {
+		if !keep.Has(item.ID) {
 			drop = append(drop, item.ID)
 		}
 	}
 	return drop
 }
 
-// DisplayItems returns the newest recent items per watched stream, newest first within each stream.
+// DisplayItems returns the recent completed rows per watched stream, preceded by a newer pending row if present.
 func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLOWorkspaceItem {
 	byStream := map[string][]types.SLOWorkspaceItem{}
 	for _, item := range items {
@@ -85,19 +84,45 @@ func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLO
 	var out []types.SLOWorkspaceItem
 	for _, stream := range settings.Streams {
 		rows := byStream[stream.Name]
-		sort.Slice(rows, func(i, j int) bool {
-			if rows[i].OccurredAt.Equal(rows[j].OccurredAt) {
-				return rows[i].ID > rows[j].ID
-			}
-			return rows[i].OccurredAt.After(rows[j].OccurredAt)
-		})
-		if len(rows) > settings.RecentPayloads {
-			rows = rows[:settings.RecentPayloads]
-		}
-		out = append(out, rows...)
+		sortNewestFirst(rows)
+		out = append(out, pendingThenRecentCompleted(rows, settings.RecentPayloads)...)
 	}
 	if out == nil {
 		out = []types.SLOWorkspaceItem{}
 	}
 	return out
+}
+
+func sortNewestFirst(rows []types.SLOWorkspaceItem) {
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].OccurredAt.Equal(rows[j].OccurredAt) {
+			return rows[i].ID > rows[j].ID
+		}
+		return rows[i].OccurredAt.After(rows[j].OccurredAt)
+	})
+}
+
+func pendingThenRecentCompleted(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
+	firstCompleted := slices.IndexFunc(sorted, func(item types.SLOWorkspaceItem) bool {
+		return item.Outcome != OutcomePending
+	})
+	if firstCompleted < 0 {
+		firstCompleted = len(sorted)
+	}
+	var rows []types.SLOWorkspaceItem
+	if firstCompleted > 0 && (firstCompleted == len(sorted) || sorted[0].OccurredAt.After(sorted[firstCompleted].OccurredAt)) {
+		rows = append(rows, sorted[0])
+	}
+	completed := 0
+	for _, item := range sorted[firstCompleted:] {
+		if item.Outcome == OutcomePending {
+			continue
+		}
+		rows = append(rows, item)
+		completed++
+		if completed == recent {
+			break
+		}
+	}
+	return rows
 }

@@ -62,7 +62,7 @@ func Evaluate(now time.Time, named types.NamedSLO, settings Settings, items []ty
 		var last *time.Time
 		for i := range items {
 			item := &items[i]
-			if item.Kind != named.Workspace.Kind || item.GroupKey != stream.Name || item.Outcome != "Accepted" {
+			if item.Kind != named.Workspace.Kind || item.GroupKey != stream.Name || item.Outcome != OutcomeAccepted {
 				continue
 			}
 			occurred := item.OccurredAt.UTC()

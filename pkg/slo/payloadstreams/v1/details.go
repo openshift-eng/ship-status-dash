@@ -153,6 +153,12 @@ func (d PayloadDetails) Validate() error {
 }
 
 const (
+	OutcomePending  = "Pending"
+	OutcomeAccepted = "Accepted"
+	OutcomeRejected = "Rejected"
+)
+
+const (
 	QualifierPassed   = "Passed"
 	QualifierFailed   = "Failed"
 	QualifierPending  = "Pending"
