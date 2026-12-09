@@ -138,12 +138,19 @@ const PayloadArticle = styled('article', {
   },
 }))
 
-const FactPanel = styled(Box)(({ theme }) => ({
+const FactPanel = styled(Box, {
+  shouldForwardProp: (prop) => prop !== 'pending',
+})<{ pending: boolean }>(({ theme, pending }) => ({
   backgroundColor:
     theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
   padding: theme.spacing(1.5, 2),
+  ...(pending && {
+    isolation: 'isolate',
+    position: 'relative',
+    '&:only-child': { gridColumn: '1 / -1' },
+  }),
 }))
 
 const FactList = styled('dl')(({ theme }) => ({
@@ -268,22 +275,25 @@ const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   opacity: 0.35,
 }))
 
-const PendingContent = styled(Box)(({ theme }) => ({
-  alignSelf: 'stretch',
-  isolation: 'isolate',
-  minHeight: theme.spacing(10),
-  position: 'relative',
-}))
-
 const PendingIcon = styled(Schedule)(({ theme }) => ({
   color: theme.palette.text.secondary,
-  fontSize: theme.spacing(10),
-  inset: 0,
-  margin: 'auto',
-  opacity: 0.35,
+  fontSize: theme.spacing(5),
+  inset: `0 ${theme.spacing(2)} 0 auto`,
+  marginBlock: 'auto',
+  opacity: 0.2,
   pointerEvents: 'none',
   position: 'absolute',
   zIndex: -1,
+}))
+
+const PendingJobList = styled('ul')(({ theme }) => ({
+  ...theme.typography.body2,
+  display: 'grid',
+  gap: theme.spacing(0.5),
+  listStyle: 'none',
+  margin: 0,
+  overflowWrap: 'anywhere',
+  padding: 0,
 }))
 
 const JobList = styled(Box)(({ theme }) => ({
@@ -389,17 +399,15 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
         Failed blocking jobs with exhausted retries
       </JobsToggle>
       {jobsOpen && (
-        <JobList component="ul">
+        <PendingJobList>
           {jobs.map((job) => (
-            <JobRow component="li" key={job.name}>
-              <JobHeading component="h4" variant="subtitle2">
-                <Link href={job.url} target="_blank" rel="noopener noreferrer">
-                  {job.name}
-                </Link>
-              </JobHeading>
-            </JobRow>
+            <li key={job.name}>
+              <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                {job.name}
+              </Link>
+            </li>
           ))}
-        </JobList>
+        </PendingJobList>
       )}
     </Box>
   )
@@ -581,7 +589,8 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
-      <FactPanel>
+      <FactPanel pending={isPending}>
+        {isPending && <PendingIcon />}
         <FactList>
           <FactLabel>Payload</FactLabel>
           <FactValue>
@@ -667,10 +676,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         )}
       </FactPanel>
       {isPending ? (
-        <PendingContent>
-          <PendingIcon />
-          <PendingJobs jobs={row.details.jobs} />
-        </PendingContent>
+        <PendingJobs jobs={row.details.jobs} />
       ) : (
         <Box>
           <FailedJobs
