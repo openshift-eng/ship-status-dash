@@ -44,6 +44,10 @@ Given('the browser viewport is narrow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
 })
 
+Given('the browser viewport is {int} pixels wide', async ({ page }, width) => {
+  await page.setViewportSize({ width, height: 844 })
+})
+
 When('I open the main dashboard', async ({ page }) => {
   const dashboard = new DashboardPage(page)
   await dashboard.goto()
@@ -162,6 +166,40 @@ Then('the {string} payload shows no job verdict', async ({ page }, key) => {
     }),
   ).toHaveCount(0)
   await expect(row.getByRole('list')).toHaveCount(0)
+})
+
+Then('the {string} payload job list fits without extra space', async ({ page }, key) => {
+  const row = payloadRow(page, key)
+  const jobs = row.getByRole('listitem')
+  await expect(jobs).toHaveCount(2)
+  await expect(row.getByRole('link', { name: mockLongUnbrokenJobName })).toHaveAttribute(
+    'href',
+    'https://example.com/long-exhausted-job',
+  )
+
+  const extraHeights = await jobs.evaluateAll((items) =>
+    items.map((item) => {
+      const jobLink = item.querySelector('a')!
+      return item.getBoundingClientRect().height - jobLink.getBoundingClientRect().height
+    }),
+  )
+  for (const extraHeight of extraHeights) {
+    expect(extraHeight).toBeLessThan(24)
+  }
+  expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
+
+Then('the {string} payload only takes up space for its metadata', async ({ page }, key) => {
+  const row = payloadRow(page, key)
+  const gapBelowFacts = await row.evaluate((element) => {
+    const facts = element.querySelector('dl')!.parentElement!
+    return (
+      element.getBoundingClientRect().bottom -
+      facts.getBoundingClientRect().bottom -
+      parseFloat(getComputedStyle(element).paddingBottom)
+    )
+  })
+  expect(gapBelowFacts).toBeLessThan(1)
 })
 
 const payloadEditButton = (page: Page, itemKey: string) =>

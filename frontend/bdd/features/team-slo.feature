@@ -94,6 +94,18 @@ Feature: Team SLO workspace
     And the "ci-pending" payload shows no job verdict
     And I should see an Edit button for "nightly-rejected"
 
+  Scenario Outline: Pending jobs use a compact list at <width> pixels
+    Given I am logged in as a TRT SLO owner
+    And the browser viewport is <width> pixels wide
+    When I open the TRT team SLO page with pending payloads
+    Then the "nightly-pending" payload job list fits without extra space
+    And the "ci-pending" payload only takes up space for its metadata
+
+    Examples:
+      | width |
+      | 1280  |
+      | 390   |
+
   Scenario: Editing a payload keeps the streak and existing link
     Given I am logged in as a TRT SLO owner
     When I open the TRT team SLO page

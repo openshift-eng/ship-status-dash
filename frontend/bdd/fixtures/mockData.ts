@@ -522,6 +522,11 @@ const nightlyPending: SLOItem = {
         name: 'exhausted-e2e-job',
         url: 'https://example.com/exhausted-job',
       },
+      {
+        name: mockLongUnbrokenJobName,
+        url: 'https://example.com/long-exhausted-job',
+        state: 'failure',
+      },
     ],
   },
   links: [{ ID: 12, url: 'https://example.com/pending-investigation', link_type: 'other' }],
