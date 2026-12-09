@@ -11,6 +11,7 @@ import {
 import {
   mockLongUnbrokenJobFailure,
   mockLongUnbrokenJobName,
+  mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
   mockTRTPayloadItem,
   mockTRTPendingTeamSLO,
@@ -21,6 +22,7 @@ import { DashboardPage } from '../pages/DashboardPage'
 import { TeamSLOPage } from '../pages/TeamSLOPage'
 
 const { Given, When, Then } = createBdd()
+const VIEWPORT_HEIGHT = 844
 
 let savedBodies: Array<{
   details?: {
@@ -41,11 +43,11 @@ Given('I am logged in as a TRT SLO owner', async ({ page }) => {
 })
 
 Given('the browser viewport is narrow', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 390, height: VIEWPORT_HEIGHT })
 })
 
 Given('the browser viewport is {int} pixels wide', async ({ page }, width) => {
-  await page.setViewportSize({ width, height: 844 })
+  await page.setViewportSize({ width, height: VIEWPORT_HEIGHT })
 })
 
 When('I open the main dashboard', async ({ page }) => {
@@ -174,7 +176,7 @@ Then('the {string} payload job list fits without extra space', async ({ page }, 
   await expect(jobs).toHaveCount(2)
   await expect(row.getByRole('link', { name: mockLongUnbrokenJobName })).toHaveAttribute(
     'href',
-    'https://example.com/long-exhausted-job',
+    mockLongUnbrokenJobURL,
   )
 
   const extraHeights = await jobs.evaluateAll((items) =>
@@ -186,7 +188,29 @@ Then('the {string} payload job list fits without extra space', async ({ page }, 
   for (const extraHeight of extraHeights) {
     expect(extraHeight).toBeLessThan(24)
   }
-  expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+
+  const { fits, gapBelowContent } = await row.evaluate((element) => {
+    const bottomInset = (node: Element) => {
+      const { paddingBottom, borderBottomWidth } = getComputedStyle(node)
+      return parseFloat(paddingBottom) + parseFloat(borderBottomWidth)
+    }
+    const facts = element.querySelector('dl')!
+    const factsBottom = facts.getBoundingClientRect().bottom + bottomInset(facts.parentElement!)
+    // Measure the job content directly so a stretched panel cannot hide the gap.
+    const jobContentBottoms = Array.from(
+      element.querySelectorAll('button, li a'),
+      (node) => node.getBoundingClientRect().bottom,
+    )
+    return {
+      fits: element.scrollWidth <= element.clientWidth,
+      gapBelowContent:
+        element.getBoundingClientRect().bottom -
+        bottomInset(element) -
+        Math.max(factsBottom, ...jobContentBottoms),
+    }
+  })
+  expect(fits).toBe(true)
+  expect(gapBelowContent, 'Unused space below pending content').toBeLessThan(8)
 })
 
 Then('the {string} payload only takes up space for its metadata', async ({ page }, key) => {

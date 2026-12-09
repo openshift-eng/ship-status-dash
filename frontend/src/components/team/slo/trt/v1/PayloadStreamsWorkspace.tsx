@@ -402,13 +402,9 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
         <PendingJobList>
           {jobs.map((job) => (
             <li key={job.name}>
-              {job.url ? (
-                <Link href={job.url} target="_blank" rel="noopener noreferrer">
-                  {job.name}
-                </Link>
-              ) : (
-                job.name
-              )}
+              <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                {job.name}
+              </Link>
             </li>
           ))}
         </PendingJobList>

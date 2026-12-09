@@ -356,6 +356,7 @@ payload accepted
 
 Safe payload text`
 export const mockLongUnbrokenJobName = `periodic-ci-example-${'longjobsegment'.repeat(24)}`
+export const mockLongUnbrokenJobURL = 'https://example.com/long-exhausted-job'
 export const mockLongUnbrokenJobFailure = `Synthetic failure: ${'connectiontimeout'.repeat(24)}`
 
 export const mockTRTPayloadItem: SLOItem = {
@@ -524,7 +525,7 @@ const nightlyPending: SLOItem = {
       },
       {
         name: mockLongUnbrokenJobName,
-        url: 'https://example.com/long-exhausted-job',
+        url: mockLongUnbrokenJobURL,
         state: 'failure',
       },
     ],
