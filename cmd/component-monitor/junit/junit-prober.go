@@ -77,6 +77,7 @@ type JUnitProberSettings struct {
 	FailedRunsThreshold      int
 	ArtifactPath             string
 	TestcasePrefix           string
+	CheckID                  string
 	AlertOnNoRecentRun       bool
 	MissingArtifactUnhealthy *bool
 	GroupBy                  string
@@ -133,6 +134,7 @@ func NewJUnitProber(componentSlug, subComponentSlug, bucket string, jobNames []s
 	}
 	settings.ArtifactPath = strings.TrimSpace(settings.ArtifactPath)
 	settings.TestcasePrefix = strings.TrimSpace(settings.TestcasePrefix)
+	settings.CheckID = strings.TrimSpace(settings.CheckID)
 	settings.GroupBy = strings.TrimSpace(settings.GroupBy)
 	if settings.GroupBy == "" {
 		settings.GroupBy = types.JUnitGroupByJob
@@ -224,6 +226,7 @@ func (p *JUnitProber) checkBuildStaleness(ctx context.Context, job, buildID stri
 					Type:    types.CheckTypeJUnit,
 					Check:   job,
 					Results: fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge),
+					Links:   p.evidenceLinks(job, buildID),
 				}},
 			},
 		}, nil
@@ -244,6 +247,33 @@ func (p *JUnitProber) isBuildFinished(ctx context.Context, job, buildID string) 
 
 func (p *JUnitProber) spyglassViewURL(job, buildID string) string {
 	return fmt.Sprintf("%s/view/gs/%s/logs/%s/%s", types.JUnitDefaultProwSpyglassBase, p.bucket, job, buildID)
+}
+
+// evidenceLinks reports the Prow build behind a failing job so a check-id outage keeps a link to
+// each job that failed while it was open. Its description only shows the jobs failing now.
+// Monitors without a check ID report no links, as before.
+func (p *JUnitProber) evidenceLinks(job, buildID string) []types.ReportedLink {
+	if p.settings.CheckID == "" {
+		return nil
+	}
+	return []types.ReportedLink{{URL: p.spyglassViewURL(job, buildID), LinkType: types.LinkTypeOther}}
+}
+
+// reportUnderCheckID moves job reasons onto the configured check ID. Each job was already scored
+// on its own threshold, so only failing jobs contribute evidence, and a passing job cannot mask or
+// clear another job's failure.
+func (p *JUnitProber) reportUnderCheckID(result ProbeResult) ProbeResult {
+	if p.settings.CheckID == "" || result.Error != nil || len(result.Reasons) == 0 {
+		return result
+	}
+	reasons := make([]types.Reason, 0, len(result.Reasons))
+	for _, reason := range result.Reasons {
+		reason.Results = fmt.Sprintf("%s: %s", reason.Check, reason.Results)
+		reason.Check = p.settings.CheckID
+		reasons = append(reasons, reason)
+	}
+	result.Reasons = types.MergeReasonsByIdentity(reasons)
+	return result
 }
 
 func (p *JUnitProber) lastSuccessScanLimit() int {
@@ -376,10 +406,10 @@ func (p *JUnitProber) Probe(ctx context.Context, results chan<- ProbeResult) {
 	switch p.settings.GroupBy {
 	case types.JUnitGroupByJob:
 		if len(p.jobNames) == 1 {
-			results <- p.probeJob(ctx, p.jobNames[0])
+			results <- p.reportUnderCheckID(p.probeJob(ctx, p.jobNames[0]))
 			return
 		}
-		results <- p.probeJobs(ctx)
+		results <- p.reportUnderCheckID(p.probeJobs(ctx))
 	case types.JUnitGroupByLeaseResourcePrefix:
 		results <- p.probeByGroup(ctx)
 	default:

@@ -73,9 +73,10 @@ If omitted, **junit_monitor.severity** defaults to **Degraded**.
 - `testcase_prefix`: when set, only testcase names with this prefix are scored. A file with no matching case is skipped. If every looked-at build in the job is skipped that way, the probe returns an error. When omitted, any failed case counts, and a file with zero tests is a failure.
 - `alert_on_no_recent_run`: when true, the newest finished build whose `started.json` is older than `max_age` opens an outage. An unfinished id in `latest-build.txt` is skipped first. `max_age` is required then. Build-farm monitors set this. It cannot be combined with `group_by: lease-resource-prefix`.
 - `missing_artifact_unhealthy`: when true (the default), a finished build with no `artifact_path` is a failure pattern and can meet `failed_runs_threshold`. When false, that build is left out of the count. If that leaves a job with no scored run, the probe returns an error instead of Healthy. A `testcase_prefix` that matches nothing in the window does the same.
-- `group_by`: group key. `Reason.Check` is that key. Omitted means `job`.
+- `group_by`: group key. `Reason.Check` is that key, or `check_id` when set. Omitted means `job`.
   - `job`: one group per Prow job. `failed_runs_threshold` is a shared failure signature.
   - `lease-resource-prefix`: read `build-log.txt` until the first `Acquired <n> lease(s) for <type>: [<names>]` line, or 8 MiB. The key is the first `--` field when the leased name has at least three fields (`aws-2--us-east-2--openshift-org-aws-quota-slice-210` is `aws-2`). A UUID or any other name that does not yield a key is skipped. Runs that share a key are one group, ordered by `started.json` (newest first). Without `latest_run_group_window`, `failed_runs_threshold` is the length of the consecutive failure streak and a pass ends the streak. With that window, failures inside the cohort are counted and a pass does not end the count.
+- `check_id`: optional stable check identity for `group_by: job`. See [Grouping jobs by check](#grouping-jobs-by-check-check_id). It cannot be combined with `group_by: lease-resource-prefix`. It does not select testcases. `testcase_prefix` does that.
 - `max_age`: optional. Finished builds whose `started.json` is older than this are dropped after `history_runs` is applied, and that does not open an outage. When `alert_on_no_recent_run` is true, the same duration opens an outage when the newest finished build is older than this. An unfinished latest build is not that check. This duration is measured from now.
 - `latest_run_group_window`: optional duration, for example `30m`. Empty keeps today's rules. When set, each group keeps runs whose `started.json` is within this duration of the newest run in that group. It is applied after `max_age`. A pass in the cohort does not cancel a failure. For `lease-resource-prefix`, the account is unhealthy when the failure count in the cohort is at least `failed_runs_threshold`. For `job`, the shared failure signature is computed only on the cohort. A passing run is ignored while that signature is counted, so an older failure in the cohort still counts.
 - `history_runs` / `failed_runs_threshold`: for `group_by: job`, Y runs in a group's last N must share one failure signature. For `lease-resource-prefix` without `latest_run_group_window`, the newest Y runs must be failures until a pass. With the window, Y is the number of failures in the cohort. A missing file counts only when `missing_artifact_unhealthy` is true.
@@ -147,6 +148,38 @@ junit_monitor:
   severity: "Degraded"
   history_runs: 15
   failed_runs_threshold: 3
+```
+
+### Grouping jobs by check (`check_id`)
+
+Without `check_id`, `group_by: job` reports one reason per failing job, so `monitoring.outage_per_reason: true` opens one outage per job. Release branches of the same periodic (for example 5.1 and 5.2) that fail the same step then open separate outages.
+
+Set `check_id` to group those jobs by the monitored check instead:
+
+- Each job is still scored on its own with this monitor's `history_runs`, `failed_runs_threshold`, `max_age`, and `alert_on_no_recent_run`. Failures are never pooled across jobs, so two jobs that each fail once do not meet a threshold of 2.
+- Every unhealthy job reports `Reason.Check` = `check_id`. Its `Results` text is prefixed with the job name. The reasons are merged into one, with each job's evidence as its own paragraph, sorted by job name.
+- Each failing job also reports a Prow link to its newest failing build (or its stale build). The dashboard adds new links to the outage, so it keeps evidence from every job that failed while it was open. Monitors without `check_id` report no links.
+- A passing job contributes nothing. It does not mask or clear another job's failure. The outage resolves only when no job in the check is unhealthy.
+- Separate `junit_monitor` entries on the same sub-component that use the same `check_id` merge into that one reason. Use this when jobs need different settings, for example a different `artifact_path` or threshold.
+- Grouping is by the monitored check, not by cloud account or lease prefix. Reasons from other monitor types, such as a Prometheus capacity query, keep their own `Type` and `Check` and stay separate outages.
+- Monitors without `check_id` keep today's per-job reasons.
+- If any job in the monitor cannot be read, the probe returns an error, as it does without `check_id`.
+
+The dashboard sub-component needs `monitoring.outage_per_reason: true` for this to matter. Without it, the dashboard already keeps one active outage per sub-component.
+
+Illustrative example (the artifact path and testcase prefix depend on the jobs):
+
+```yaml
+junit_monitor:
+  job_names:
+    - "periodic-ci-openshift-hypershift-release-5.1-periodics-e2e-aws"
+    - "periodic-ci-openshift-hypershift-release-5.2-periodics-e2e-aws"
+  artifact_path: "artifacts/junit_operator.xml"
+  testcase_prefix: "Run multi-stage step create-hostedcluster"
+  check_id: "create-hostedcluster"
+  max_age: "48h"
+  history_runs: 3
+  failed_runs_threshold: 2
 ```
 
 ## Jira monitor (`jira_monitor`)

@@ -634,6 +634,46 @@ func jiraReasonWithLink(key, summary, browse string) types.Reason {
 	return reason
 }
 
+const (
+	testCheckID  = "create-hostedcluster"
+	testJob51    = "periodic-ci-openshift-hypershift-release-5.1-periodics-e2e-aws"
+	testJob52    = "periodic-ci-openshift-hypershift-release-5.2-periodics-e2e-aws"
+	testCapQuery = `sum(boskos_resources{type="hypershift-quota-slice",state="free"}) > 0`
+)
+
+func prowURL(job, build string) string {
+	return "https://prow.ci.openshift.org/view/gs/test-platform-results-public/logs/" + job + "/" + build
+}
+
+// junitCheckReason is one job's failure reported under a JUnit check (job name or check_id).
+func junitCheckReason(check, job, build string) types.Reason {
+	results := "build " + build + ": 1/1 tests failed: Run multi-stage step create-hostedcluster; " + prowURL(job, build)
+	if check != job {
+		results = job + ": " + results
+	}
+	reason := types.Reason{Type: types.CheckTypeJUnit, Check: check, Results: results}
+	if check != job {
+		reason.Links = []types.ReportedLink{{URL: prowURL(job, build), LinkType: types.LinkTypeOther}}
+	}
+	return reason
+}
+
+func junitCheckOutage(id uint, reason types.Reason) types.Outage {
+	outage := types.Outage{
+		ComponentName:    "test-component",
+		SubComponentName: "test-subcomponent",
+		CreatedBy:        "test-monitor",
+		Description:      reason.Results,
+		Reasons:          []types.Reason{{Type: reason.Type, Check: reason.Check, Results: reason.Results}},
+	}
+	outage.ID = id
+	return outage
+}
+
+func capacityReason() types.Reason {
+	return types.Reason{Type: types.CheckTypePrometheus, Check: testCapQuery, Results: "no free hypershift leases"}
+}
+
 func jiraOutage(id uint, key, summary string) types.Outage {
 	outage := types.Outage{
 		ComponentName:    "test-component",
@@ -920,6 +960,160 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 					OutageID: 1,
 					URL:      "https://redhat.atlassian.net/browse/TRT-1",
 				}},
+			},
+		},
+		{
+			name:   "junit reasons sharing a check id open one outage with evidence from each job",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDegraded,
+						Reasons: []types.Reason{
+							junitCheckReason(testCheckID, testJob52, "22"),
+							junitCheckReason(testCheckID, testJob51, "11"),
+						},
+					},
+				},
+			},
+			wantOutages: &outageExpectations{
+				created: []createdOutageExpectation{{
+					Outage: types.Outage{
+						Description: junitCheckReason(testCheckID, testJob51, "11").Results + "\n\n" + junitCheckReason(testCheckID, testJob52, "22").Results,
+					},
+					Reasons: []types.Reason{{
+						Type:    types.CheckTypeJUnit,
+						Check:   testCheckID,
+						Results: junitCheckReason(testCheckID, testJob51, "11").Results + "\n\n" + junitCheckReason(testCheckID, testJob52, "22").Results,
+					}},
+				}},
+				links: []types.OutageLink{
+					{OutageID: 1, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther},
+					{OutageID: 1, URL: prowURL(testJob52, "22"), LinkType: types.LinkTypeOther},
+				},
+			},
+		},
+		{
+			name:   "a passing job does not clear the check id outage another job keeps failing",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDegraded,
+						Reasons:          []types.Reason{junitCheckReason(testCheckID, testJob52, "23")},
+					},
+				},
+			},
+			setupOutageManager: func(m *outage.MockOutageManager) {
+				merged := types.MergeReasonsByIdentity([]types.Reason{
+					junitCheckReason(testCheckID, testJob51, "11"),
+					junitCheckReason(testCheckID, testJob52, "22"),
+				})[0]
+				m.ActiveOutagesCreatedBy = []types.Outage{junitCheckOutage(5, merged)}
+			},
+			wantOutages: &outageExpectations{
+				updated: []types.Outage{
+					outageWithID(5, types.Outage{
+						Description: junitCheckReason(testCheckID, testJob52, "23").Results,
+						EndTime:     sql.NullTime{Valid: false},
+					}),
+				},
+				links: []types.OutageLink{
+					{OutageID: 5, URL: prowURL(testJob52, "23"), LinkType: types.LinkTypeOther},
+				},
+			},
+		},
+		{
+			name:   "prometheus capacity outage stays separate from the junit check id outage",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDown,
+						Reasons: []types.Reason{
+							junitCheckReason(testCheckID, testJob51, "11"),
+							capacityReason(),
+						},
+					},
+				},
+			},
+			setupOutageManager: func(m *outage.MockOutageManager) {
+				reason := junitCheckReason(testCheckID, testJob51, "11")
+				active := junitCheckOutage(5, reason)
+				active.Links = []types.OutageLink{{OutageID: 5, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther}}
+				m.ActiveOutagesCreatedBy = []types.Outage{active}
+			},
+			wantOutages: &outageExpectations{
+				created: []createdOutageExpectation{{
+					Outage:  types.Outage{Description: "no free hypershift leases"},
+					Reasons: []types.Reason{capacityReason()},
+				}},
+			},
+		},
+		{
+			name:   "prometheus capacity recovery does not resolve the junit check id outage",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDegraded,
+						Reasons:          []types.Reason{junitCheckReason(testCheckID, testJob51, "11")},
+					},
+				},
+			},
+			setupOutageManager: func(m *outage.MockOutageManager) {
+				junitOutage := junitCheckOutage(5, junitCheckReason(testCheckID, testJob51, "11"))
+				junitOutage.Links = []types.OutageLink{{OutageID: 5, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther}}
+				capOutage := types.Outage{
+					ComponentName:    "test-component",
+					SubComponentName: "test-subcomponent",
+					CreatedBy:        "test-monitor",
+					Description:      "no free hypershift leases",
+					Reasons:          []types.Reason{capacityReason()},
+				}
+				capOutage.ID = 6
+				m.ActiveOutagesCreatedBy = []types.Outage{junitOutage, capOutage}
+			},
+			wantOutages: &outageExpectations{
+				updated: []types.Outage{
+					outageWithID(6, types.Outage{EndTime: sql.NullTime{Valid: true}}),
+				},
+			},
+		},
+		{
+			name:   "junit reasons without a check id keep one outage per job",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDegraded,
+						Reasons: []types.Reason{
+							junitCheckReason(testJob51, testJob51, "11"),
+							junitCheckReason(testJob52, testJob52, "22"),
+						},
+					},
+				},
+			},
+			wantOutages: &outageExpectations{
+				created: []createdOutageExpectation{
+					{Reasons: []types.Reason{junitCheckReason(testJob51, testJob51, "11")}},
+					{Reasons: []types.Reason{junitCheckReason(testJob52, testJob52, "22")}},
+				},
 			},
 		},
 		{

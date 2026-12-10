@@ -301,7 +301,7 @@ func (o *ProbeOrchestrator) waitForNextCycle(ctx context.Context, elapsed time.D
 
 // mergeStatuses merges multiple status reports for the same component/sub-component
 // into a single unified status. It groups by (ComponentSlug, SubComponentSlug), combines all
-// reasons from unhealthy probes, and determines the most critical status when multiple probes report different statuses.
+// reasons from unhealthy probes (merging reasons that share Type and Check), and determines the most critical status when multiple probes report different statuses.
 // If there are any errored statuses and all non-errored statuses are Healthy, the component/sub-component
 // is omitted from the report.
 func mergeStatuses(probeResults []ProbeResult) []types.ComponentMonitorReportComponentStatus {
@@ -388,11 +388,13 @@ func mergeStatusesForSubComponent(componentSlug, subComponentSlug string, group 
 		}
 	}
 
+	// The dashboard keys an outage on Type+Check, so monitors that share a JUnit check_id
+	// report one reason carrying each monitor's evidence.
 	result := &types.ComponentMonitorReportComponentStatus{
 		ComponentSlug:    componentSlug,
 		SubComponentSlug: subComponentSlug,
 		Status:           mostCriticalStatus,
-		Reasons:          allFailedReasons,
+		Reasons:          types.MergeReasonsByIdentity(allFailedReasons),
 	}
 	if mostCriticalStatus == types.StatusHealthy {
 		result.Reasons = nil

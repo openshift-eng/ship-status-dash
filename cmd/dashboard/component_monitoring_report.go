@@ -220,8 +220,11 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 		activeByIdentity[id] = &activeOutages[i]
 	}
 
-	incomingIdentities := make(map[string]struct{}, len(status.Reasons))
-	for _, reason := range status.Reasons {
+	// Duplicate identities in one report would otherwise each create an outage, because
+	// activeByIdentity only holds outages that existed before this report.
+	incoming := types.MergeReasonsByIdentity(status.Reasons)
+	incomingIdentities := make(map[string]struct{}, len(incoming))
+	for _, reason := range incoming {
 		if reason.Check == "" {
 			continue
 		}

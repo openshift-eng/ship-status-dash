@@ -248,6 +248,22 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 		{name: "latest run group window invalid", cfg: component(patch(func(m *types.JUnitMonitor) {
 			m.LatestRunGroupWindow = "soon"
 		})), wantErr: "latest_run_group_window"},
+		{name: "check id with job grouping", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "create-hostedcluster"
+			m.GroupBy = types.JUnitGroupByJob
+		}))},
+		{name: "check id with default grouping and testcase prefix", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "create-hostedcluster"
+			m.TestcasePrefix = "Run multi-stage step create-hostedcluster"
+		}))},
+		{name: "blank check id", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "   "
+		})), wantErr: "check_id"},
+		{name: "check id with lease group", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.AlertOnNoRecentRun = false
+			m.GroupBy = types.JUnitGroupByLeaseResourcePrefix
+			m.CheckID = "create-hostedcluster"
+		})), wantErr: "check_id cannot be used with group_by"},
 	}
 
 	log := logrus.New()

@@ -10,7 +10,8 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// probeJobs scores each Prow job on its own. Reason.Check is the job name.
+// probeJobs scores each Prow job on its own. Reason.Check is the job name until
+// reportUnderCheckID applies a configured check ID.
 func (p *JUnitProber) probeJobs(ctx context.Context) ProbeResult {
 	var reasons []types.Reason
 	status := types.StatusHealthy
@@ -171,6 +172,14 @@ func (p *JUnitProber) failureSignatureReason(check string, runs []junitRunEval) 
 	if highestCount < threshold {
 		return types.Reason{}, false
 	}
+	var links []types.ReportedLink
+	// Runs are newest first, so the first match is the newest build with the failure pattern.
+	for _, run := range runs {
+		if junitEvalUnhealthy(run.total, run.failed, run.artifactSig) && junitEvalSignature(run.total, run.failed, run.artifactSig) == highestSig {
+			links = p.evidenceLinks(run.job, run.buildID)
+			break
+		}
+	}
 	return types.Reason{
 		Type:  types.CheckTypeJUnit,
 		Check: check,
@@ -178,6 +187,7 @@ func (p *JUnitProber) failureSignatureReason(check string, runs []junitRunEval) 
 			"junit: %d of the last %d run(s) share the same failure pattern: %s (threshold %d) — %s",
 			highestCount, len(runs), formatJunitSignatureShort(highestSig, p.settings.ArtifactPath), threshold, strings.Join(summaries, " | "),
 		),
+		Links: links,
 	}, true
 }
 
@@ -207,6 +217,7 @@ func (p *JUnitProber) makeMissingJUnitResult(job, buildID string) ProbeResult {
 				Type:    types.CheckTypeJUnit,
 				Check:   job,
 				Results: fmt.Sprintf("build %s: missing %s; %s", buildID, p.settings.ArtifactPath, p.spyglassViewURL(job, buildID)),
+				Links:   p.evidenceLinks(job, buildID),
 			}},
 		},
 	}
@@ -274,6 +285,7 @@ func (p *JUnitProber) makeStatusFromAggregates(job, buildID string, total int, f
 			Type:    types.CheckTypeJUnit,
 			Check:   job,
 			Results: fmt.Sprintf("build %s: zero tests found; %s", buildID, spyglass),
+			Links:   p.evidenceLinks(job, buildID),
 		}}
 	case len(failed) == 0:
 		status = types.StatusHealthy
@@ -285,6 +297,7 @@ func (p *JUnitProber) makeStatusFromAggregates(job, buildID string, total int, f
 			Type:    types.CheckTypeJUnit,
 			Check:   job,
 			Results: fmt.Sprintf("build %s: %d/%d tests failed: %s; %s", buildID, len(failed), total, strings.Join(failed, ", "), spyglass),
+			Links:   p.evidenceLinks(job, buildID),
 		}}
 	}
 	return ProbeResult{

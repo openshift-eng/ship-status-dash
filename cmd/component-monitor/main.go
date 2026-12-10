@@ -219,6 +219,12 @@ func validateJUnitMonitor(component types.MonitoringComponent) error {
 	default:
 		return fmt.Errorf("group_by for junit_monitor on component %s must be %q or %q, got %q", label, types.JUnitGroupByJob, types.JUnitGroupByLeaseResourcePrefix, m.GroupBy)
 	}
+	if m.CheckID != "" && strings.TrimSpace(m.CheckID) == "" {
+		return fmt.Errorf("check_id for junit_monitor on component %s must not be blank", label)
+	}
+	if strings.TrimSpace(m.CheckID) != "" && groupBy == types.JUnitGroupByLeaseResourcePrefix {
+		return fmt.Errorf("check_id cannot be used with group_by %q for junit_monitor on component %s", types.JUnitGroupByLeaseResourcePrefix, label)
+	}
 	if m.AlertOnNoRecentRun && groupBy == types.JUnitGroupByLeaseResourcePrefix {
 		return fmt.Errorf("alert_on_no_recent_run cannot be used with group_by %q for junit_monitor on component %s", types.JUnitGroupByLeaseResourcePrefix, label)
 	}
@@ -383,6 +389,7 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 				FailedRunsThreshold:      failedRunsThreshold,
 				ArtifactPath:             strings.TrimSpace(component.JUnitMonitor.ArtifactPath),
 				TestcasePrefix:           strings.TrimSpace(component.JUnitMonitor.TestcasePrefix),
+				CheckID:                  strings.TrimSpace(component.JUnitMonitor.CheckID),
 				AlertOnNoRecentRun:       component.JUnitMonitor.AlertOnNoRecentRun,
 				MissingArtifactUnhealthy: component.JUnitMonitor.MissingArtifactUnhealthy,
 				GroupBy:                  strings.TrimSpace(component.JUnitMonitor.GroupBy),

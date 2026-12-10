@@ -344,7 +344,8 @@ const (
 	// JUnitArtifactStyleGCSWeb uses the GCSweb proxy (see JUnitDefaultGCSWebBase).
 	JUnitArtifactStyleGCSWeb = "gcsweb"
 
-	// JUnitGroupByJob scores each Prow job on its own. Reason.Check is the job name.
+	// JUnitGroupByJob scores each Prow job on its own. Reason.Check is the job name, or
+	// JUnitMonitor.CheckID when set.
 	JUnitGroupByJob = "job"
 	// JUnitGroupByLeaseResourcePrefix pools runs that share the leased resource account prefix.
 	// Reason.Check is that prefix. Those groups use a consecutive failure streak.
@@ -383,7 +384,14 @@ type JUnitMonitor struct {
 	// MissingArtifactUnhealthy counts a finished build with no ArtifactPath as a failure pattern.
 	// Nil means true.
 	MissingArtifactUnhealthy *bool `json:"missing_artifact_unhealthy,omitempty" yaml:"missing_artifact_unhealthy,omitempty"`
-	// GroupBy chooses the group key. Empty means JUnitGroupByJob. Reason.Check is that key.
+	// CheckID, when set, is the stable Reason.Check for every job in this monitor. It needs
+	// GroupBy job. Each job is still scored on its own (history_runs, failed_runs_threshold),
+	// then the failing jobs report one reason, so outage_per_reason opens one outage for the
+	// check instead of one per job. Monitors on the same sub-component that share a CheckID
+	// merge into that reason. It does not select testcases; that is TestcasePrefix.
+	CheckID string `json:"check_id,omitempty" yaml:"check_id,omitempty"`
+	// GroupBy chooses the group key. Empty means JUnitGroupByJob. Reason.Check is that key,
+	// or CheckID when set.
 	// lease-resource-prefix scores a consecutive failure streak ordered by started.json.
 	// job scores a shared failure signature.
 	// When LatestRunGroupWindow is set, both modes score only runs that started within that
