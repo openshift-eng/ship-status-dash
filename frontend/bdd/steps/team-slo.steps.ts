@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { createBdd } from 'playwright-bdd'
 
 import {
@@ -77,6 +77,7 @@ When('I open the TRT team SLO page with Markdown note examples', async ({ page }
 })
 
 When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))
   await installTRTSLOMocks(page, mockTRTPendingTeamSLO)
   const teamPage = new TeamSLOPage(page)
   await teamPage.goto('TRT')
@@ -128,6 +129,31 @@ Then(
       row.getByText(/Finished|Root causes|Payload Streak|Later passed|Synthetic/),
     ).toHaveCount(0)
     await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  },
+)
+
+Then(
+  'the {string} payload shows its start time beside the Pending phase with the clock aligned to the row status icon',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    const phase = row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })
+    const phaseValue = phase.locator('..')
+    await expect(phaseValue.getByText('Started 15 minutes ago', { exact: true })).toBeVisible()
+    await expect(phaseValue.getByTestId('ScheduleIcon')).toHaveCount(0)
+    await expectClockCenteredInStatusColumn(row)
+  },
+)
+
+Then(
+  'the {string} payload facts panel spans the row with its clock aligned to the row status icon',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    const facts = row.locator('dl').locator('..')
+    const [rowBox, factsBox] = await Promise.all([row.boundingBox(), facts.boundingBox()])
+    expect(rowBox).not.toBeNull()
+    expect(factsBox).not.toBeNull()
+    expect(factsBox!.width / rowBox!.width).toBeGreaterThan(0.9)
+    await expectClockCenteredInStatusColumn(row)
   },
 )
 
@@ -293,6 +319,34 @@ Then('the payload note should wrap within its value column', async ({ page }) =>
 
 const payloadRow = (page: Page, itemKey: string) =>
   page.getByRole('article', { name: itemKey, exact: true })
+
+const expectClockCenteredInStatusColumn = async (row: Locator) => {
+  const clock = row.getByTestId('ScheduleIcon')
+  await expect(clock).toBeVisible()
+
+  const [clockBox, rowBox, statusColumnCenter] = await Promise.all([
+    clock.boundingBox(),
+    row.boundingBox(),
+    row.evaluate((element) => {
+      const style = getComputedStyle(element)
+      const columns = style.gridTemplateColumns.match(/[\d.]+px/g)?.map(parseFloat) ?? []
+      const contentLeft =
+        element.getBoundingClientRect().left +
+        parseFloat(style.borderLeftWidth) +
+        parseFloat(style.paddingLeft)
+      if (columns.length === 1) {
+        return contentLeft + columns[0] / 2
+      }
+      return contentLeft + columns[0] + parseFloat(style.columnGap) + columns[1] / 2
+    }),
+  ])
+  expect(clockBox).not.toBeNull()
+  expect(rowBox).not.toBeNull()
+  expect(Math.abs(clockBox!.x + clockBox!.width / 2 - statusColumnCenter)).toBeLessThan(2)
+  expect(
+    Math.abs(clockBox!.y + clockBox!.height / 2 - rowBox!.y - rowBox!.height / 2),
+  ).toBeLessThan(2)
+}
 
 const payloadFacts = (page: Page, itemKey: string) =>
   page.getByText(itemKey, { exact: true }).locator('xpath=ancestor::dl')

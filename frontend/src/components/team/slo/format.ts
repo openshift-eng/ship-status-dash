@@ -56,3 +56,11 @@ export const finishedLabel = (iso: string) => {
   }
   return `Finished ${relativeTime(finished, new Date())}`
 }
+
+export const startedLabel = (iso: string) => {
+  const started = new Date(iso)
+  if (Number.isNaN(started.getTime())) {
+    return ''
+  }
+  return `Started ${relativeTime(started, new Date())}`
+}
