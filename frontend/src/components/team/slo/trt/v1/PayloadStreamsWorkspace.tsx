@@ -205,11 +205,14 @@ const PayloadNote = styled('div')({
 const JobsToggle = styled(Button)(({ theme }) => ({
   justifyContent: 'flex-start',
   marginBottom: theme.spacing(0.75),
+  maxWidth: '100%',
   minWidth: 0,
+  overflowWrap: 'anywhere',
   padding: 0,
   textTransform: 'none',
   fontWeight: 600,
   color: theme.palette.text.primary,
+  whiteSpace: 'normal',
   '&:hover': {
     backgroundColor: 'transparent',
   },
@@ -269,6 +272,7 @@ const ClearJobs = styled(Box)({
 const PendingJobsArea = styled(Box)({
   gridColumn: 2,
   gridRow: 1,
+  minWidth: 0,
   position: 'relative',
   zIndex: 2,
   '@media (max-width: 800px)': { gridColumn: 1 },
