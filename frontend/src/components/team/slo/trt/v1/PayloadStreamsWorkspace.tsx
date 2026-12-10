@@ -16,7 +16,7 @@ import { getStatusChipColor } from '../../../../../utils/helpers'
 import { slugify } from '../../../../../utils/slugify'
 import { getStatusTintStyles } from '../../../../../utils/styles'
 import MarkdownRenderer from '../../../../MarkdownRenderer'
-import { controllerDomId, finishedLabel, linkLabel, streamDomId } from '../../format'
+import { controllerDomId, finishedLabel, linkLabel, startedLabel, streamDomId } from '../../format'
 
 import {
   groupStreamsByController,
@@ -138,19 +138,12 @@ const PayloadArticle = styled('article', {
   },
 }))
 
-const FactPanel = styled(Box, {
-  shouldForwardProp: (prop) => prop !== 'pending',
-})<{ pending: boolean }>(({ theme, pending }) => ({
+const FactPanel = styled(Box)(({ theme }) => ({
   backgroundColor:
     theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
   padding: theme.spacing(1.5, 2),
-  ...(pending && {
-    isolation: 'isolate',
-    position: 'relative',
-    '&:only-child': { gridColumn: '1 / -1' },
-  }),
 }))
 
 const FactList = styled('dl')(({ theme }) => ({
@@ -277,13 +270,10 @@ const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
 
 const PendingIcon = styled(Schedule)(({ theme }) => ({
   color: theme.palette.text.secondary,
-  fontSize: theme.spacing(5),
-  inset: `0 ${theme.spacing(2)} 0 auto`,
-  marginBlock: 'auto',
-  opacity: 0.2,
+  flexShrink: 0,
+  fontSize: theme.spacing(2.5),
+  opacity: 0.8,
   pointerEvents: 'none',
-  position: 'absolute',
-  zIndex: -1,
 }))
 
 const PendingJobList = styled('ul')(({ theme }) => ({
@@ -579,6 +569,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
   const isPending = row.outcome === OUTCOME_PENDING
   const finished =
     !isPending && row.details.finished_at ? finishedLabel(row.details.finished_at) : ''
+  const started = isPending ? startedLabel(row.occurred_at) : ''
   const clear = !isPending && row.details.jobs.length === 0
   const tone: RowTone | undefined = isPending
     ? 'pending'
@@ -589,8 +580,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
-      <FactPanel pending={isPending}>
-        {isPending && <PendingIcon />}
+      <FactPanel>
         <FactList>
           <FactLabel>Payload</FactLabel>
           <FactValue>
@@ -613,7 +603,9 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           <FactLabel>Phase</FactLabel>
           <FactValue>
             <PhaseValue>
+              {isPending && <PendingIcon aria-hidden="true" />}
               <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
+              {started && <JobNote component="span">{started}</JobNote>}
               {finished && <JobNote component="span">{finished}</JobNote>}
             </PhaseValue>
           </FactValue>

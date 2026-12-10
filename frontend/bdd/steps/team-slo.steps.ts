@@ -77,6 +77,7 @@ When('I open the TRT team SLO page with Markdown note examples', async ({ page }
 })
 
 When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))
   await installTRTSLOMocks(page, mockTRTPendingTeamSLO)
   const teamPage = new TeamSLOPage(page)
   await teamPage.goto('TRT')
@@ -128,6 +129,25 @@ Then(
       row.getByText(/Finished|Root causes|Payload Streak|Later passed|Synthetic/),
     ).toHaveCount(0)
     await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  },
+)
+
+Then(
+  'the {string} payload shows its start time beside the Pending phase',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    const phase = row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })
+    const phaseValue = phase.locator('..')
+    const clock = phaseValue.getByTestId('ScheduleIcon')
+    await expect(clock).toBeVisible()
+    await expect(phaseValue.getByText('Started 15 minutes ago', { exact: true })).toBeVisible()
+
+    const [clockBox, phaseBox] = await Promise.all([clock.boundingBox(), phase.boundingBox()])
+    expect(clockBox).not.toBeNull()
+    expect(phaseBox).not.toBeNull()
+    expect(
+      Math.abs(clockBox!.y + clockBox!.height / 2 - phaseBox!.y - phaseBox!.height / 2),
+    ).toBeLessThan(2)
   },
 )
 
