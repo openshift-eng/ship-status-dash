@@ -174,6 +174,15 @@ func TestJUnitProber_CheckID(t *testing.T) {
 			responses: finishedJUnitResponses(bucket, job52, "22", failingXML),
 			wantError: true,
 		},
+		{
+			// A passing sibling must not turn an unreadable job into a Healthy result.
+			name:      "an unreadable job with a passing sibling is an error, not recovery",
+			jobs:      []string{job51, job52},
+			checkID:   checkID,
+			settings:  single,
+			responses: finishedJUnitResponses(bucket, job52, "22", okXML),
+			wantError: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

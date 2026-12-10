@@ -246,6 +246,11 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 	if !subComponent.Monitoring.AutoResolve {
 		return nil
 	}
+	// A probe errored this cycle, so an absent reason is unobserved, not recovered.
+	if status.Incomplete {
+		logger.Debug("Incomplete report, skipping resolution of outages absent from it")
+		return nil
+	}
 
 	for identity, existing := range activeByIdentity {
 		if _, keep := incomingIdentities[identity]; keep {

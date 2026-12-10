@@ -1093,6 +1093,56 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 			},
 		},
 		{
+			name:   "incomplete report does not resolve the junit check id outage it omits",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDown,
+						Reasons:          []types.Reason{capacityReason()},
+						Incomplete:       true,
+					},
+				},
+			},
+			setupOutageManager: func(m *outage.MockOutageManager) {
+				m.ActiveOutagesCreatedBy = []types.Outage{junitCheckOutage(5, junitCheckReason(testCheckID, testJob51, "11"))}
+			},
+			wantOutages: &outageExpectations{
+				created: []createdOutageExpectation{
+					{Reasons: []types.Reason{capacityReason()}},
+				},
+			},
+		},
+		{
+			name:   "complete report without the junit check id reason resolves its outage",
+			config: perReasonTestConfig(),
+			request: &types.ComponentMonitorReportRequest{
+				ComponentMonitor: "test-monitor",
+				Statuses: []types.ComponentMonitorReportComponentStatus{
+					{
+						ComponentSlug:    "test-component",
+						SubComponentSlug: "test-subcomponent",
+						Status:           types.StatusDown,
+						Reasons:          []types.Reason{capacityReason()},
+					},
+				},
+			},
+			setupOutageManager: func(m *outage.MockOutageManager) {
+				m.ActiveOutagesCreatedBy = []types.Outage{junitCheckOutage(7, junitCheckReason(testCheckID, testJob51, "11"))}
+			},
+			wantOutages: &outageExpectations{
+				created: []createdOutageExpectation{
+					{Reasons: []types.Reason{capacityReason()}},
+				},
+				updated: []types.Outage{
+					outageWithID(7, types.Outage{EndTime: sql.NullTime{Valid: true}}),
+				},
+			},
+		},
+		{
 			name:   "junit reasons without a check id keep one outage per job",
 			config: perReasonTestConfig(),
 			request: &types.ComponentMonitorReportRequest{

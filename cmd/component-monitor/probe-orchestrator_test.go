@@ -433,7 +433,7 @@ func TestMergeStatusesByComponent(t *testing.T) {
 			},
 		},
 		{
-			name: "junit monitors sharing a check id merge, prometheus capacity stays separate",
+			name: "junit reasons sharing a check id merge, prometheus capacity stays separate",
 			input: []ProbeResult{
 				{
 					ProbeType: ProbeTypeJUnit,
@@ -492,6 +492,59 @@ func TestMergeStatusesByComponent(t *testing.T) {
 					},
 				},
 			},
+		},
+		{
+			name: "unreadable junit probe with unhealthy capacity is reported as incomplete",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					Error:     errors.New("read latest-build.txt: unexpected status 503"),
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+					},
+				},
+				{
+					ProbeType: ProbeTypePrometheus,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusDown,
+						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "free-leases", Results: "no free leases"}},
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{
+				{
+					ComponentSlug:    "boskos-hypershift",
+					SubComponentSlug: "aws",
+					Status:           types.StatusDown,
+					Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "free-leases", Results: "no free leases"}},
+					Incomplete:       true,
+				},
+			},
+		},
+		{
+			name: "unreadable junit probe with healthy capacity is omitted",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					Error:     errors.New("read latest-build.txt: unexpected status 503"),
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+					},
+				},
+				{
+					ProbeType: ProbeTypePrometheus,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusHealthy,
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{},
 		},
 		{
 			name: "junit reasons without a check id keep one reason per job",

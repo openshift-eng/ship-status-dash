@@ -135,6 +135,9 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string, kubeconfigDir 
 	}
 
 	resolvedBySub := make(map[types.SubComponentRef]time.Duration)
+	// Entries are scheduled independently, so a report can hold one entry's result without its
+	// sibling's. Sharing a check_id across entries would let that partial report resolve the outage.
+	checkIDsBySub := make(map[types.SubComponentRef]map[string]struct{})
 
 	for _, component := range cfg.Components {
 		resolved, freqErr := resolvedComponentFrequency(component, frequency)
@@ -164,6 +167,17 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string, kubeconfigDir 
 		if component.JUnitMonitor != nil {
 			if err := validateJUnitMonitor(component); err != nil {
 				errs = append(errs, err)
+			}
+			if checkID := strings.TrimSpace(component.JUnitMonitor.CheckID); checkID != "" {
+				key := types.SubComponentRef{ComponentSlug: component.ComponentSlug, SubSlug: component.SubComponentSlug}
+				if _, dup := checkIDsBySub[key][checkID]; dup {
+					errs = append(errs, fmt.Errorf("check_id %q is used by more than one junit_monitor on component %s/%s; list every job for that check in one junit_monitor", checkID, component.ComponentSlug, component.SubComponentSlug))
+				} else {
+					if checkIDsBySub[key] == nil {
+						checkIDsBySub[key] = make(map[string]struct{})
+					}
+					checkIDsBySub[key][checkID] = struct{}{}
+				}
 			}
 		}
 

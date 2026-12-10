@@ -160,10 +160,10 @@ Set `check_id` to group those jobs by the monitored check instead:
 - Every unhealthy job reports `Reason.Check` = `check_id`. Its `Results` text is prefixed with the job name. The reasons are merged into one, with each job's evidence as its own paragraph, sorted by job name.
 - Each failing job also reports a Prow link to its newest failing build (or its stale build). The dashboard adds new links to the outage, so it keeps evidence from every job that failed while it was open. Monitors without `check_id` report no links.
 - A passing job contributes nothing. It does not mask or clear another job's failure. The outage resolves only when no job in the check is unhealthy.
-- Separate `junit_monitor` entries on the same sub-component that use the same `check_id` merge into that one reason. Use this when jobs need different settings, for example a different `artifact_path` or threshold.
+- List every job for a check in one `junit_monitor` entry. Config validation rejects a `check_id` used by more than one `junit_monitor` entry on the same sub-component. Entries are scheduled on their own, so one report could carry a passing entry without its failing sibling and resolve the shared outage. Jobs that need different settings, for example a different `artifact_path` or threshold, need different `check_id` values.
 - Grouping is by the monitored check, not by cloud account or lease prefix. Reasons from other monitor types, such as a Prometheus capacity query, keep their own `Type` and `Check` and stay separate outages.
 - Monitors without `check_id` keep today's per-job reasons.
-- If any job in the monitor cannot be read, the probe returns an error, as it does without `check_id`.
+- If any job in the monitor cannot be read, the probe returns an error, as it does without `check_id`. An unreadable job is never reported as recovery. See [Errored probes and partial reports](#errored-probes-and-partial-reports).
 
 The dashboard sub-component needs `monitoring.outage_per_reason: true` for this to matter. Without it, the dashboard already keeps one active outage per sub-component.
 
@@ -431,6 +431,10 @@ When a `duration` is specified for a Prometheus query, the component-monitor exe
 ## Error Handling
 
 - If a probe fails to execute (network error, etc.), an error is logged but the probe continues
+
+### Errored probes and partial reports
+
+An errored probe result is not a healthy one. If every other probe for the sub-component is healthy, the sub-component is left out of the report, and the absent-report checker opens an outage if the error continues. If another probe is unhealthy, the sub-component is still reported, with `incomplete: true` on its status. The errored probe may own a check that is still failing, so for `monitoring.outage_per_reason` sub-components the dashboard does not auto-resolve active outages whose reason is missing from an incomplete status. Reasons present in it still open or update outages. The next complete report resolves anything that has recovered.
 - If the dashboard API is unavailable, errors are logged and the component-monitor continues running
 - Configuration validation errors (invalid durations, steps, or prometheus locations) cause the component-monitor to exit immediately
 

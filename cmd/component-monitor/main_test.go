@@ -204,6 +204,12 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 		fn(&m)
 		return m
 	}
+	entry := func(sub string, m types.JUnitMonitor) types.MonitoringComponent {
+		return types.MonitoringComponent{ComponentSlug: "build-farm", SubComponentSlug: sub, JUnitMonitor: &m}
+	}
+	entries := func(components ...types.MonitoringComponent) types.ComponentMonitorConfig {
+		return types.ComponentMonitorConfig{Frequency: "5m", Components: components}
+	}
 
 	tests := []struct {
 		name    string
@@ -264,6 +270,21 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 			m.GroupBy = types.JUnitGroupByLeaseResourcePrefix
 			m.CheckID = "create-hostedcluster"
 		})), wantErr: "check_id cannot be used with group_by"},
+		{name: "check id shared by two junit monitors on one sub-component", cfg: entries(
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+			entry("build01", patch(func(m *types.JUnitMonitor) {
+				m.JobNames = []string{"periodic-build-farm-canary-build01-5.2"}
+				m.CheckID = " create-hostedcluster "
+			})),
+		), wantErr: `check_id "create-hostedcluster" is used by more than one junit_monitor on component build-farm/build01`},
+		{name: "different check ids on one sub-component", cfg: entries(
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "destroy-hostedcluster" })),
+		)},
+		{name: "same check id on different sub-components", cfg: entries(
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+			entry("build02", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+		)},
 	}
 
 	log := logrus.New()

@@ -46,6 +46,9 @@ type ComponentMonitorReportComponentStatus struct {
 	SubComponentSlug string   `json:"sub_component_name"`
 	Status           Status   `json:"status"`
 	Reasons          []Reason `json:"reasons"`
+	// Incomplete means at least one probe for this sub-component errored, so Reasons may omit a
+	// check that is still failing. The dashboard does not treat an absent reason as recovery.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // SubComponentListItem is a sub-component with its parent component name and current status for list API responses.

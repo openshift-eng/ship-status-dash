@@ -387,8 +387,8 @@ type JUnitMonitor struct {
 	// CheckID, when set, is the stable Reason.Check for every job in this monitor. It needs
 	// GroupBy job. Each job is still scored on its own (history_runs, failed_runs_threshold),
 	// then the failing jobs report one reason, so outage_per_reason opens one outage for the
-	// check instead of one per job. Monitors on the same sub-component that share a CheckID
-	// merge into that reason. It does not select testcases; that is TestcasePrefix.
+	// check instead of one per job. A CheckID may appear on only one junit_monitor per
+	// sub-component. It does not select testcases; that is TestcasePrefix.
 	CheckID string `json:"check_id,omitempty" yaml:"check_id,omitempty"`
 	// GroupBy chooses the group key. Empty means JUnitGroupByJob. Reason.Check is that key,
 	// or CheckID when set.
