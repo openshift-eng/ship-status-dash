@@ -138,12 +138,16 @@ const PayloadArticle = styled('article', {
   },
 }))
 
-const FactPanel = styled(Box)(({ theme }) => ({
+const FactPanel = styled(Box, {
+  shouldForwardProp: (prop) => prop !== 'pendingWithoutJobs',
+})<{ pendingWithoutJobs: boolean }>(({ theme, pendingWithoutJobs }) => ({
   backgroundColor:
     theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
   padding: theme.spacing(1.5, 2),
+  gridRow: 1,
+  ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
 }))
 
 const FactList = styled('dl')(({ theme }) => ({
@@ -262,6 +266,14 @@ const ClearJobs = styled(Box)({
   height: '100%',
 })
 
+const PendingJobsArea = styled(Box)({
+  gridColumn: 2,
+  gridRow: 1,
+  position: 'relative',
+  zIndex: 2,
+  '@media (max-width: 800px)': { gridColumn: 1 },
+})
+
 const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   fontSize: theme.spacing(10),
   color: theme.palette.success.main,
@@ -270,10 +282,15 @@ const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
 
 const PendingIcon = styled(Schedule)(({ theme }) => ({
   color: theme.palette.text.secondary,
-  flexShrink: 0,
-  fontSize: theme.spacing(2.5),
-  opacity: 0.8,
+  fontSize: theme.spacing(5),
+  opacity: 0.2,
   pointerEvents: 'none',
+  gridColumn: 2,
+  gridRow: 1,
+  alignSelf: 'center',
+  justifySelf: 'center',
+  zIndex: 1,
+  '@media (max-width: 800px)': { gridColumn: 1 },
 }))
 
 const PendingJobList = styled('ul')(({ theme }) => ({
@@ -380,7 +397,7 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
     return null
   }
   return (
-    <Box>
+    <PendingJobsArea>
       <JobsToggle
         aria-expanded={jobsOpen}
         startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
@@ -399,7 +416,7 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
           ))}
         </PendingJobList>
       )}
-    </Box>
+    </PendingJobsArea>
   )
 }
 
@@ -580,7 +597,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
-      <FactPanel>
+      <FactPanel pendingWithoutJobs={isPending && row.details.jobs.length === 0}>
         <FactList>
           <FactLabel>Payload</FactLabel>
           <FactValue>
@@ -603,7 +620,6 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           <FactLabel>Phase</FactLabel>
           <FactValue>
             <PhaseValue>
-              {isPending && <PendingIcon aria-hidden="true" />}
               <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
               {started && <JobNote component="span">{started}</JobNote>}
               {finished && <JobNote component="span">{finished}</JobNote>}
@@ -667,6 +683,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           </EditAction>
         )}
       </FactPanel>
+      {isPending && <PendingIcon data-testid="ScheduleIcon" aria-hidden="true" />}
       {isPending ? (
         <PendingJobs jobs={row.details.jobs} />
       ) : (
