@@ -83,6 +83,7 @@ const payloadTintStatus = (outcome?: string): string | undefined => {
 
 const Header = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flexWrap: 'wrap',
   justifyContent: 'space-between',
   alignItems: 'center',
   gap: theme.spacing(2),
@@ -102,14 +103,19 @@ const StreamWell = styled(Card, {
     ? `1px solid ${getStatusChipColor(theme, status)}66`
     : `1px solid ${theme.palette.divider}`,
   scrollMarginTop: theme.spacing(10),
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(2),
+  },
 }))
 
 const StreamHead = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flexWrap: 'wrap',
   justifyContent: 'space-between',
   alignItems: 'center',
   gap: theme.spacing(1),
   marginBottom: theme.spacing(1),
+  overflowWrap: 'anywhere',
 }))
 
 const PayloadList = styled(Box)({
@@ -123,6 +129,7 @@ const PayloadArticle = styled('article', {
   shouldForwardProp: (prop) => prop !== 'tone',
 })<{ tone?: RowTone }>(({ theme, tone }) => ({
   display: 'grid',
+  minWidth: 0,
   gridTemplateColumns: 'minmax(240px, 0.7fr) minmax(0, 1.5fr)',
   gap: theme.spacing(3),
   alignItems: tone === 'healthy' ? 'center' : 'start',
@@ -133,22 +140,32 @@ const PayloadArticle = styled('article', {
   ...(tone === 'healthy' ? getStatusTintStyles(theme, 'Healthy', 1) : {}),
   ...(tone === 'down' ? getStatusTintStyles(theme, 'Down', 1) : {}),
   ...(tone === 'pending' ? { backgroundColor: theme.palette.action.hover } : {}),
-  '@media (max-width: 800px)': {
-    gridTemplateColumns: '1fr',
+  [theme.breakpoints.down(800)]: {
+    gridTemplateColumns: 'minmax(0, 1fr)',
+    gap: theme.spacing(2),
   },
 }))
 
 const FactPanel = styled(Box, {
-  shouldForwardProp: (prop) => prop !== 'pendingWithoutJobs',
-})<{ pendingWithoutJobs: boolean }>(({ theme, pendingWithoutJobs }) => ({
-  backgroundColor:
-    theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: theme.spacing(1),
-  padding: theme.spacing(1.5, 2),
-  gridRow: 1,
-  ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
-}))
+  shouldForwardProp: (prop) => prop !== 'pendingWithoutJobs' && prop !== 'isPending',
+})<{ pendingWithoutJobs: boolean; isPending: boolean }>(
+  ({ theme, pendingWithoutJobs, isPending }) => ({
+    backgroundColor:
+      theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
+    border: `1px solid ${theme.palette.divider}`,
+    borderRadius: theme.spacing(1),
+    padding: theme.spacing(1.5, 2),
+    gridColumn: 1,
+    gridRow: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+    ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
+    [theme.breakpoints.down('sm')]: {
+      padding: theme.spacing(1.5),
+      ...(isPending && { paddingRight: theme.spacing(7) }),
+    },
+  }),
+)
 
 const FactList = styled('dl')(({ theme }) => ({
   display: 'grid',
@@ -213,6 +230,7 @@ const JobsToggle = styled(Button)(({ theme }) => ({
   fontWeight: 600,
   color: theme.palette.text.primary,
   whiteSpace: 'normal',
+  minHeight: theme.spacing(5.5),
   '&:hover': {
     backgroundColor: 'transparent',
   },
@@ -248,6 +266,7 @@ const CauseRow = styled(Box, {
   gap: theme.spacing(1),
   alignItems: 'center',
   padding: theme.spacing(1),
+  overflowWrap: 'anywhere',
   backgroundColor: theme.palette.action.hover,
   outline: highlighted ? `2px solid ${theme.palette.primary.main}` : 'none',
   '& + &': {
@@ -269,14 +288,14 @@ const ClearJobs = styled(Box)({
   height: '100%',
 })
 
-const PendingJobsArea = styled(Box)({
+const PendingJobsArea = styled(Box)(({ theme }) => ({
   gridColumn: 2,
   gridRow: 1,
   minWidth: 0,
   position: 'relative',
   zIndex: 2,
-  '@media (max-width: 800px)': { gridColumn: 1 },
-})
+  [theme.breakpoints.down(800)]: { gridColumn: 1, gridRow: 'auto' },
+}))
 
 const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   fontSize: theme.spacing(10),
@@ -294,7 +313,11 @@ const PendingIcon = styled(Schedule)(({ theme }) => ({
   alignSelf: 'center',
   justifySelf: 'center',
   zIndex: 1,
-  '@media (max-width: 800px)': { gridColumn: 1 },
+  [theme.breakpoints.down(800)]: { gridColumn: 1 },
+  [theme.breakpoints.down('sm')]: {
+    justifySelf: 'end',
+    marginRight: theme.spacing(1.5),
+  },
 }))
 
 const PendingJobList = styled('ul')(({ theme }) => ({
@@ -305,6 +328,10 @@ const PendingJobList = styled('ul')(({ theme }) => ({
   margin: 0,
   overflowWrap: 'anywhere',
   padding: 0,
+  '& a': {
+    display: 'inline-block',
+    padding: theme.spacing(0.75, 0),
+  },
 }))
 
 const JobList = styled(Box)(({ theme }) => ({
@@ -366,7 +393,12 @@ const PassLine = styled(Box)(({ theme }) => ({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: theme.spacing(0.75),
+  overflowWrap: 'anywhere',
 }))
+
+const CompletedJobsArea = styled(Box)({
+  minWidth: 0,
+})
 
 const causeDomId = (itemKey: string, noteId: string, index: number) =>
   `cause-${slugify(itemKey) || 'payload'}-${index}-${slugify(noteId) || 'cause'}`
@@ -601,7 +633,10 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
-      <FactPanel pendingWithoutJobs={isPending && row.details.jobs.length === 0}>
+      <FactPanel
+        isPending={isPending}
+        pendingWithoutJobs={isPending && row.details.jobs.length === 0}
+      >
         <FactList>
           <FactLabel>Payload</FactLabel>
           <FactValue>
@@ -691,7 +726,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
       {isPending ? (
         <PendingJobs jobs={row.details.jobs} />
       ) : (
-        <Box>
+        <CompletedJobsArea>
           <FailedJobs
             itemKey={row.item_key}
             jobs={row.details.jobs}
@@ -699,7 +734,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
             highlightedCause={highlightedCause}
             onFocusCause={onFocusCause}
           />
-        </Box>
+        </CompletedJobsArea>
       )}
     </PayloadArticle>
   )
