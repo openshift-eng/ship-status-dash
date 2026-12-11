@@ -77,6 +77,7 @@ type JUnitProberSettings struct {
 	FailedRunsThreshold      int
 	ArtifactPath             string
 	TestcasePrefix           string
+	CheckID                  string
 	AlertOnNoRecentRun       bool
 	MissingArtifactUnhealthy *bool
 	GroupBy                  string
@@ -133,6 +134,7 @@ func NewJUnitProber(componentSlug, subComponentSlug, bucket string, jobNames []s
 	}
 	settings.ArtifactPath = strings.TrimSpace(settings.ArtifactPath)
 	settings.TestcasePrefix = strings.TrimSpace(settings.TestcasePrefix)
+	settings.CheckID = strings.TrimSpace(settings.CheckID)
 	settings.GroupBy = strings.TrimSpace(settings.GroupBy)
 	if settings.GroupBy == "" {
 		settings.GroupBy = types.JUnitGroupByJob
@@ -220,11 +222,9 @@ func (p *JUnitProber) checkBuildStaleness(ctx context.Context, job, buildID stri
 				ComponentSlug:    p.componentSlug,
 				SubComponentSlug: p.subComponentSlug,
 				Status:           p.severity.ToStatus(),
-				Reasons: []types.Reason{{
-					Type:    types.CheckTypeJUnit,
-					Check:   job,
-					Results: fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge),
-				}},
+				Reasons: []types.Reason{
+					p.jobReason(job, fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge), p.evidenceLinks(job, buildID)),
+				},
 			},
 		}, nil
 	}
@@ -244,6 +244,28 @@ func (p *JUnitProber) isBuildFinished(ctx context.Context, job, buildID string) 
 
 func (p *JUnitProber) spyglassViewURL(job, buildID string) string {
 	return fmt.Sprintf("%s/view/gs/%s/logs/%s/%s", types.JUnitDefaultProwSpyglassBase, p.bucket, job, buildID)
+}
+
+// evidenceLinks reports the Prow build behind a failing job so a check-id outage keeps a link to
+// each job that failed while it was open. Its description only shows the jobs failing now.
+// Monitors without a check ID report no links, as before.
+func (p *JUnitProber) evidenceLinks(job, buildID string) []types.ReportedLink {
+	if p.settings.CheckID == "" {
+		return nil
+	}
+	return []types.ReportedLink{{URL: p.spyglassViewURL(job, buildID), LinkType: types.LinkTypeOther}}
+}
+
+// jobReason builds the reason for one failing job. Reason.Check is the outage identity: the
+// configured check ID, or the job name without one. With a check ID the job name is named in
+// Results, since several jobs can share that outage.
+func (p *JUnitProber) jobReason(job, results string, links []types.ReportedLink) types.Reason {
+	reason := types.Reason{Type: types.CheckTypeJUnit, Check: job, Results: results, Links: links}
+	if p.settings.CheckID != "" {
+		reason.Check = p.settings.CheckID
+		reason.Results = fmt.Sprintf("%s: %s", job, results)
+	}
+	return reason
 }
 
 func (p *JUnitProber) lastSuccessScanLimit() int {

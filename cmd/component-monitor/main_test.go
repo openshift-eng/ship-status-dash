@@ -204,6 +204,12 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 		fn(&m)
 		return m
 	}
+	entry := func(sub string, m types.JUnitMonitor) types.MonitoringComponent {
+		return types.MonitoringComponent{ComponentSlug: "build-farm", SubComponentSlug: sub, JUnitMonitor: &m}
+	}
+	entries := func(components ...types.MonitoringComponent) types.ComponentMonitorConfig {
+		return types.ComponentMonitorConfig{Frequency: "5m", Components: components}
+	}
 
 	tests := []struct {
 		name    string
@@ -248,6 +254,43 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 		{name: "latest run group window invalid", cfg: component(patch(func(m *types.JUnitMonitor) {
 			m.LatestRunGroupWindow = "soon"
 		})), wantErr: "latest_run_group_window"},
+		{name: "check id with job grouping", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "create-hostedcluster"
+			m.GroupBy = types.JUnitGroupByJob
+		}))},
+		{name: "check id with default grouping and testcase prefix", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "create-hostedcluster"
+			m.TestcasePrefix = "Run multi-stage step create-hostedcluster"
+		}))},
+		{name: "blank check id", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.CheckID = "   "
+		})), wantErr: "check_id"},
+		{name: "check id with lease group", cfg: component(patch(func(m *types.JUnitMonitor) {
+			m.AlertOnNoRecentRun = false
+			m.GroupBy = types.JUnitGroupByLeaseResourcePrefix
+			m.CheckID = "create-hostedcluster"
+		})), wantErr: "check_id cannot be used with group_by"},
+		{name: "two junit monitors on one sub-component", cfg: entries(
+			entry("build01", valid()),
+			entry("build01", patch(func(m *types.JUnitMonitor) {
+				m.JobNames = []string{"periodic-build-farm-canary-build01-5.2"}
+			})),
+		), wantErr: "more than one junit_monitor on component build-farm/build01"},
+		{name: "two junit monitors sharing a check id on one sub-component", cfg: entries(
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+			entry("build01", patch(func(m *types.JUnitMonitor) {
+				m.JobNames = []string{"periodic-build-farm-canary-build01-5.2"}
+				m.CheckID = " create-hostedcluster "
+			})),
+		), wantErr: "more than one junit_monitor on component build-farm/build01"},
+		{name: "same check id on different sub-components", cfg: entries(
+			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+			entry("build02", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+		)},
+		{name: "junit monitor alongside a systemd monitor entry on one sub-component", cfg: entries(
+			entry("build01", valid()),
+			types.MonitoringComponent{ComponentSlug: "build-farm", SubComponentSlug: "build01", SystemdMonitor: &types.SystemdMonitor{Unit: "kubelet.service"}},
+		)},
 	}
 
 	log := logrus.New()

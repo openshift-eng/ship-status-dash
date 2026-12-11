@@ -432,6 +432,136 @@ func TestMergeStatusesByComponent(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "junit check id reason and prometheus capacity reason stay separate",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusDegraded,
+						Reasons: []types.Reason{{
+							Type:    types.CheckTypeJUnit,
+							Check:   "create-hostedcluster",
+							Results: "job-5.1: build 11 failed\n\njob-5.2: build 22 failed",
+							Links: []types.ReportedLink{
+								{URL: "https://prow.example/job-5.1/11", LinkType: types.LinkTypeOther},
+								{URL: "https://prow.example/job-5.2/22", LinkType: types.LinkTypeOther},
+							},
+						}},
+					},
+				},
+				{
+					ProbeType: ProbeTypePrometheus,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusDown,
+						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "boskos_resources{state=\"free\"} > 0", Results: "no free leases"}},
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{
+				{
+					ComponentSlug:    "boskos-hypershift",
+					SubComponentSlug: "aws",
+					Status:           types.StatusDown,
+					Reasons: []types.Reason{
+						{
+							Type:    types.CheckTypeJUnit,
+							Check:   "create-hostedcluster",
+							Results: "job-5.1: build 11 failed\n\njob-5.2: build 22 failed",
+							Links: []types.ReportedLink{
+								{URL: "https://prow.example/job-5.1/11", LinkType: types.LinkTypeOther},
+								{URL: "https://prow.example/job-5.2/22", LinkType: types.LinkTypeOther},
+							},
+						},
+						{Type: types.CheckTypePrometheus, Check: "boskos_resources{state=\"free\"} > 0", Results: "no free leases"},
+					},
+				},
+			},
+		},
+		{
+			name: "unreadable junit probe with unhealthy capacity reports the capacity reason",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					Error:     errors.New("read latest-build.txt: unexpected status 503"),
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+					},
+				},
+				{
+					ProbeType: ProbeTypePrometheus,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusDown,
+						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "free-leases", Results: "no free leases"}},
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{
+				{
+					ComponentSlug:    "boskos-hypershift",
+					SubComponentSlug: "aws",
+					Status:           types.StatusDown,
+					Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "free-leases", Results: "no free leases"}},
+				},
+			},
+		},
+		{
+			name: "unreadable junit probe with healthy capacity is omitted",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					Error:     errors.New("read latest-build.txt: unexpected status 503"),
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+					},
+				},
+				{
+					ProbeType: ProbeTypePrometheus,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "boskos-hypershift",
+						SubComponentSlug: "aws",
+						Status:           types.StatusHealthy,
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{},
+		},
+		{
+			name: "junit reasons without a check id keep one reason per job",
+			input: []ProbeResult{
+				{
+					ProbeType: ProbeTypeJUnit,
+					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+						ComponentSlug:    "comp1",
+						SubComponentSlug: "sub1",
+						Status:           types.StatusDegraded,
+						Reasons: []types.Reason{
+							{Type: types.CheckTypeJUnit, Check: "job-a", Results: "build 1 failed"},
+							{Type: types.CheckTypeJUnit, Check: "job-b", Results: "build 2 failed"},
+						},
+					},
+				},
+			},
+			expected: []types.ComponentMonitorReportComponentStatus{
+				{
+					ComponentSlug:    "comp1",
+					SubComponentSlug: "sub1",
+					Status:           types.StatusDegraded,
+					Reasons: []types.Reason{
+						{Type: types.CheckTypeJUnit, Check: "job-a", Results: "build 1 failed"},
+						{Type: types.CheckTypeJUnit, Check: "job-b", Results: "build 2 failed"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {

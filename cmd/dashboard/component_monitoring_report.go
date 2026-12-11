@@ -7,6 +7,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	apimachineryerrors "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/pkg/config"
 	"ship-status-dash/pkg/outage"
@@ -220,13 +221,13 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 		activeByIdentity[id] = &activeOutages[i]
 	}
 
-	incomingIdentities := make(map[string]struct{}, len(status.Reasons))
+	incomingIdentities := sets.New[string]()
 	for _, reason := range status.Reasons {
 		if reason.Check == "" {
 			continue
 		}
 		identity := reasonIdentity(reason)
-		incomingIdentities[identity] = struct{}{}
+		incomingIdentities.Insert(identity)
 
 		if existing, ok := activeByIdentity[identity]; ok {
 			p.syncOutageDescription(existing, reason.Results, monitorName, logger)
@@ -245,7 +246,7 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 	}
 
 	for identity, existing := range activeByIdentity {
-		if _, keep := incomingIdentities[identity]; keep {
+		if incomingIdentities.Has(identity) {
 			continue
 		}
 		p.resolveOutage(existing, now, monitorName, logger)
@@ -424,10 +425,10 @@ func linksFromReasons(reasons []types.Reason) []types.ReportedLink {
 }
 
 func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, monitorName string, logger *logrus.Entry) {
-	seen := make(map[string]struct{}, len(reported)+len(existing))
+	seen := sets.New[string]()
 	for _, link := range existing {
 		if link.URL != "" {
-			seen[link.URL] = struct{}{}
+			seen.Insert(link.URL)
 		}
 	}
 	for _, link := range reported {
@@ -436,10 +437,10 @@ func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, repo
 			logger.WithField("url", link.URL).Warn("Skipping invalid reported link")
 			continue
 		}
-		if _, dup := seen[rawURL]; dup {
+		if seen.Has(rawURL) {
 			continue
 		}
-		seen[rawURL] = struct{}{}
+		seen.Insert(rawURL)
 		if err := p.outageManager.AddOutageLink(&types.OutageLink{
 			OutageID: outageID,
 			URL:      rawURL,

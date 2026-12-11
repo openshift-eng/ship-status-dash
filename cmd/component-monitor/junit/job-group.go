@@ -8,9 +8,11 @@ import (
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
-// probeJobs scores each Prow job on its own. Reason.Check is the job name.
+// probeJobs scores each Prow job on its own. Reason.Check is the job name, or the check ID when
+// configured, in which case the failing jobs report one reason (see checkIDReason).
 func (p *JUnitProber) probeJobs(ctx context.Context) ProbeResult {
 	var reasons []types.Reason
 	status := types.StatusHealthy
@@ -41,9 +43,35 @@ func (p *JUnitProber) probeJobs(ctx context.Context) ProbeResult {
 		return *firstErr
 	}
 	if len(reasons) > 0 {
+		if p.settings.CheckID != "" {
+			reasons = []types.Reason{p.checkIDReason(reasons)}
+		}
 		return p.combineJobProbe(status, reasons, nil)
 	}
 	return p.healthyResult()
+}
+
+// checkIDReason folds the failing jobs' reasons into the one reason for the configured check ID.
+// Each job was already scored on its own threshold, so only failing jobs contribute, and a passing
+// job cannot mask or clear another job's failure. Results keep job_names order so the outage
+// description is stable, and links are de-duplicated by URL.
+func (p *JUnitProber) checkIDReason(reasons []types.Reason) types.Reason {
+	combined := types.Reason{Type: types.CheckTypeJUnit, Check: p.settings.CheckID}
+	results := make([]string, 0, len(reasons))
+	seenLinks := sets.New[string]()
+	for _, reason := range reasons {
+		results = append(results, reason.Results)
+		for _, link := range reason.Links {
+			if seenLinks.Has(link.URL) {
+				continue
+			}
+			seenLinks.Insert(link.URL)
+			combined.Links = append(combined.Links, link)
+		}
+	}
+	// Outage descriptions render as Markdown, so each job's evidence is its own paragraph.
+	combined.Results = strings.Join(results, "\n\n")
+	return combined
 }
 
 func (p *JUnitProber) probeJob(ctx context.Context, job string) ProbeResult {
@@ -142,7 +170,7 @@ func (p *JUnitProber) probeJob(ctx context.Context, job string) ProbeResult {
 	}
 }
 
-func (p *JUnitProber) failureSignatureReason(check string, runs []junitRunEval) (types.Reason, bool) {
+func (p *JUnitProber) failureSignatureReason(job string, runs []junitRunEval) (types.Reason, bool) {
 	threshold := p.settings.FailedRunsThreshold
 	if threshold < 1 {
 		threshold = 1
@@ -151,7 +179,7 @@ func (p *JUnitProber) failureSignatureReason(check string, runs []junitRunEval) 
 	summaries := make([]string, 0, len(runs))
 	for _, run := range runs {
 		label := fmt.Sprintf("build %s", run.buildID)
-		if run.job != check {
+		if run.job != job {
 			label = fmt.Sprintf("%s/%s", run.job, run.buildID)
 		}
 		summaries = append(summaries, fmt.Sprintf("%s: %s; %s", label, formatJunitBuildSummary(run.total, run.failed, run.artifactSig, p.settings.ArtifactPath), p.spyglassViewURL(run.job, run.buildID)))
@@ -171,14 +199,18 @@ func (p *JUnitProber) failureSignatureReason(check string, runs []junitRunEval) 
 	if highestCount < threshold {
 		return types.Reason{}, false
 	}
-	return types.Reason{
-		Type:  types.CheckTypeJUnit,
-		Check: check,
-		Results: fmt.Sprintf(
-			"junit: %d of the last %d run(s) share the same failure pattern: %s (threshold %d) — %s",
-			highestCount, len(runs), formatJunitSignatureShort(highestSig, p.settings.ArtifactPath), threshold, strings.Join(summaries, " | "),
-		),
-	}, true
+	var links []types.ReportedLink
+	// Runs are newest first, so the first match is the newest build with the failure pattern.
+	for _, run := range runs {
+		if junitEvalUnhealthy(run.total, run.failed, run.artifactSig) && junitEvalSignature(run.total, run.failed, run.artifactSig) == highestSig {
+			links = p.evidenceLinks(run.job, run.buildID)
+			break
+		}
+	}
+	return p.jobReason(job, fmt.Sprintf(
+		"junit: %d of the last %d run(s) share the same failure pattern: %s (threshold %d) — %s",
+		highestCount, len(runs), formatJunitSignatureShort(highestSig, p.settings.ArtifactPath), threshold, strings.Join(summaries, " | "),
+	), links), true
 }
 
 func (p *JUnitProber) probeJunitForBuildID(ctx context.Context, job, buildID string) (ProbeResult, error) {
@@ -203,11 +235,9 @@ func (p *JUnitProber) makeMissingJUnitResult(job, buildID string) ProbeResult {
 			ComponentSlug:    p.componentSlug,
 			SubComponentSlug: p.subComponentSlug,
 			Status:           p.severity.ToStatus(),
-			Reasons: []types.Reason{{
-				Type:    types.CheckTypeJUnit,
-				Check:   job,
-				Results: fmt.Sprintf("build %s: missing %s; %s", buildID, p.settings.ArtifactPath, p.spyglassViewURL(job, buildID)),
-			}},
+			Reasons: []types.Reason{
+				p.jobReason(job, fmt.Sprintf("build %s: missing %s; %s", buildID, p.settings.ArtifactPath, p.spyglassViewURL(job, buildID)), p.evidenceLinks(job, buildID)),
+			},
 		},
 	}
 }
@@ -270,22 +300,18 @@ func (p *JUnitProber) makeStatusFromAggregates(job, buildID string, total int, f
 	switch {
 	case total == 0:
 		status = p.severity.ToStatus()
-		reasons = []types.Reason{{
-			Type:    types.CheckTypeJUnit,
-			Check:   job,
-			Results: fmt.Sprintf("build %s: zero tests found; %s", buildID, spyglass),
-		}}
+		reasons = []types.Reason{
+			p.jobReason(job, fmt.Sprintf("build %s: zero tests found; %s", buildID, spyglass), p.evidenceLinks(job, buildID)),
+		}
 	case len(failed) == 0:
 		status = types.StatusHealthy
 		// Omit Reasons for Healthy — mergeStatuses strips them in the report anyway.
 		reasons = nil
 	default:
 		status = p.severity.ToStatus()
-		reasons = []types.Reason{{
-			Type:    types.CheckTypeJUnit,
-			Check:   job,
-			Results: fmt.Sprintf("build %s: %d/%d tests failed: %s; %s", buildID, len(failed), total, strings.Join(failed, ", "), spyglass),
-		}}
+		reasons = []types.Reason{
+			p.jobReason(job, fmt.Sprintf("build %s: %d/%d tests failed: %s; %s", buildID, len(failed), total, strings.Join(failed, ", "), spyglass), p.evidenceLinks(job, buildID)),
+		}
 	}
 	return ProbeResult{
 		ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{

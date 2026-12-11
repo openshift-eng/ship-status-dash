@@ -278,7 +278,8 @@ type Reason struct {
 	// Valid values are defined by CheckType: prometheus, http, systemd, junit, or jira.
 	Type CheckType `json:"type"`
 	// Check defines the specific check that was performed:
-	// prometheus query, HTTP URL, systemd unit name, junit Prow job name, or Jira issue key.
+	// prometheus query, HTTP URL, systemd unit name, junit Prow job name (or the
+	// junit_monitor check_id / leased account when configured), or Jira issue key.
 	Check string `json:"check"`
 	// Results summarizes the results of the check
 	Results string `json:"results"`
