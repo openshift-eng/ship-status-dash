@@ -148,27 +148,25 @@ const PayloadArticle = styled('article', {
 }))
 
 const FactPanel = styled(Box, {
-  shouldForwardProp: (prop) => prop !== 'pendingWithoutJobs' && prop !== 'isPending',
-})<{ pendingWithoutJobs: boolean; isPending: boolean }>(
-  ({ theme, pendingWithoutJobs, isPending }) => ({
-    backgroundColor:
-      theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
-    border: `1px solid ${theme.palette.divider}`,
-    borderRadius: theme.spacing(1),
-    padding: theme.spacing(1.5, 2),
-    gridColumn: 1,
-    gridRow: 1,
-    minWidth: 0,
-    overflowWrap: 'anywhere',
-    ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
-    [theme.breakpoints.down('sm')]: {
-      padding: theme.spacing(1.5),
-    },
-    [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
-      ...(isPending && { paddingRight: theme.spacing(7) }),
-    },
-  }),
-)
+  shouldForwardProp: (prop) => prop !== 'pendingWithoutJobs',
+})<{ pendingWithoutJobs: boolean }>(({ theme, pendingWithoutJobs }) => ({
+  backgroundColor:
+    theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
+  border: `1px solid ${theme.palette.divider}`,
+  borderRadius: theme.spacing(1),
+  padding: theme.spacing(1.5, 2),
+  gridColumn: 1,
+  gridRow: 1,
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+  ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(1.5),
+  },
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
+    ...(pendingWithoutJobs && { paddingRight: theme.spacing(7) }),
+  },
+}))
 
 const FactList = styled('dl')(({ theme }) => ({
   display: 'grid',
@@ -292,13 +290,19 @@ const ClearJobs = styled(Box)({
 })
 
 const PendingJobsArea = styled(Box)(({ theme }) => ({
+  display: 'grid',
   gridColumn: 2,
   gridRow: 1,
   minWidth: 0,
   position: 'relative',
-  zIndex: 2,
   [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: { gridColumn: 1, gridRow: 'auto' },
 }))
+
+const PendingJobsContent = styled(Box)({
+  gridArea: '1 / 1',
+  minWidth: 0,
+  zIndex: 2,
+})
 
 const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
   fontSize: theme.spacing(10),
@@ -311,11 +315,15 @@ const PendingIcon = styled(Schedule)(({ theme }) => ({
   fontSize: theme.spacing(5),
   opacity: 0.2,
   pointerEvents: 'none',
-  gridColumn: 2,
+  gridColumn: 1,
   gridRow: 1,
   alignSelf: 'center',
   justifySelf: 'center',
   zIndex: 1,
+}))
+
+const PendingStatusIcon = styled(PendingIcon)(({ theme }) => ({
+  gridColumn: 2,
   [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
     gridColumn: 1,
     justifySelf: 'end',
@@ -437,24 +445,27 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
   }
   return (
     <PendingJobsArea>
-      <JobsToggle
-        aria-expanded={jobsOpen}
-        startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
-        onClick={() => setJobsOpen((open) => !open)}
-      >
-        Failed blocking jobs with exhausted retries
-      </JobsToggle>
-      {jobsOpen && (
-        <PendingJobList>
-          {jobs.map((job) => (
-            <li key={job.name}>
-              <Link href={job.url} target="_blank" rel="noopener noreferrer">
-                {job.name}
-              </Link>
-            </li>
-          ))}
-        </PendingJobList>
-      )}
+      <PendingIcon data-testid="ScheduleIcon" aria-hidden="true" />
+      <PendingJobsContent>
+        <JobsToggle
+          aria-expanded={jobsOpen}
+          startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
+          onClick={() => setJobsOpen((open) => !open)}
+        >
+          Failed blocking jobs with exhausted retries
+        </JobsToggle>
+        {jobsOpen && (
+          <PendingJobList>
+            {jobs.map((job) => (
+              <li key={job.name}>
+                <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                  {job.name}
+                </Link>
+              </li>
+            ))}
+          </PendingJobList>
+        )}
+      </PendingJobsContent>
     </PendingJobsArea>
   )
 }
@@ -636,10 +647,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
-      <FactPanel
-        isPending={isPending}
-        pendingWithoutJobs={isPending && row.details.jobs.length === 0}
-      >
+      <FactPanel pendingWithoutJobs={isPending && row.details.jobs.length === 0}>
         <FactList>
           <FactLabel>Payload</FactLabel>
           <FactValue>
@@ -725,7 +733,9 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           </EditAction>
         )}
       </FactPanel>
-      {isPending && <PendingIcon data-testid="ScheduleIcon" aria-hidden="true" />}
+      {isPending && row.details.jobs.length === 0 && (
+        <PendingStatusIcon data-testid="ScheduleIcon" aria-hidden="true" />
+      )}
       {isPending ? (
         <PendingJobs jobs={row.details.jobs} />
       ) : (

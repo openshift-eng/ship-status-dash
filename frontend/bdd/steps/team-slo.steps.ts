@@ -225,14 +225,14 @@ Then(
 )
 
 Then(
-  'the {string} payload shows its start time beside the Pending phase with the clock aligned to the row status icon',
+  'the {string} payload shows its start time beside the Pending phase with the clock behind the jobs',
   async ({ page }, key) => {
     const row = payloadRow(page, key)
     const phase = row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })
     const phaseValue = phase.locator('..')
     await expect(phaseValue.getByText('Started 15 minutes ago', { exact: true })).toBeVisible()
     await expect(phaseValue.getByTestId('ScheduleIcon')).toHaveCount(0)
-    await expectClockCenteredInStatusColumn(row)
+    await expectClockBehindJobs(row)
   },
 )
 
@@ -348,16 +348,12 @@ Then(
       expect(jobsBox!.y).toBeGreaterThanOrEqual(factsBox!.y + factsBox!.height)
       expect(Math.abs(jobsBox!.x - factsBox!.x)).toBeLessThan(1)
       expect(Math.abs(jobsBox!.width - factsBox!.width)).toBeLessThan(1)
-      if (key === 'nightly-pending') {
-        const clockBox = await row.getByTestId('ScheduleIcon').boundingBox()
-        const textBox = await facts.locator('dl').boundingBox()
-        expect(clockBox).not.toBeNull()
-        expect(textBox).not.toBeNull()
-        expect(clockBox!.x).toBeGreaterThanOrEqual(textBox!.x + textBox!.width)
-      }
     } else {
       expect(jobsBox!.x).toBeGreaterThanOrEqual(factsBox!.x + factsBox!.width)
       expect(Math.abs(jobsBox!.y - factsBox!.y)).toBeLessThan(1)
+    }
+    if (key === 'nightly-pending') {
+      await expectClockBehindJobs(row)
     }
   },
 )
@@ -372,11 +368,38 @@ Then(
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(job).toHaveCount(0)
     await expect(row.getByRole('link', { name: 'Release controller' })).toBeVisible()
+    await expectClockBehindJobs(row)
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await expect(job).toBeVisible()
+    await expectClockBehindJobs(row)
   },
 )
+
+const expectClockBehindJobs = async (row: Locator) => {
+  const clock = row.getByTestId('ScheduleIcon')
+  const jobs = row.getByRole('button', { name: /Failed blocking jobs/ }).locator('..')
+  const facts = row.locator('dl').locator('..')
+  await expect(clock).toBeVisible()
+  const [clockBox, jobsBox, factsBox] = await Promise.all([
+    clock.boundingBox(),
+    jobs.boundingBox(),
+    facts.boundingBox(),
+  ])
+  expect(clockBox).not.toBeNull()
+  expect(jobsBox).not.toBeNull()
+  expect(factsBox).not.toBeNull()
+  expect(
+    Math.abs(clockBox!.x + clockBox!.width / 2 - jobsBox!.x - jobsBox!.width / 2),
+  ).toBeLessThan(1)
+  expect(
+    Math.abs(clockBox!.y + clockBox!.height / 2 - jobsBox!.y - jobsBox!.height / 2),
+  ).toBeLessThan(1)
+  expect(
+    clockBox!.x >= factsBox!.x + factsBox!.width || clockBox!.y >= factsBox!.y + factsBox!.height,
+    'The Pending clock stays outside the facts panel',
+  ).toBe(true)
+}
 
 Then('the {string} payload only takes up space for its metadata', async ({ page }, key) => {
   const row = payloadRow(page, key)

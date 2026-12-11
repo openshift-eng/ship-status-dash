@@ -89,7 +89,7 @@ Feature: Team SLO workspace
     And the "5.1.0-0.ci" stream has no status tint
     And the "nightly-pending" payload has a neutral Pending phase and a release controller link
     And the "ci-pending" payload has a neutral Pending phase and a release controller link
-    And the "nightly-pending" payload shows its start time beside the Pending phase with the clock aligned to the row status icon
+    And the "nightly-pending" payload shows its start time beside the Pending phase with the clock behind the jobs
     And the "nightly-pending" payload shows the exhausted job link and qualifier
     And the "nightly-pending" payload shows its investigation link
     And the "ci-pending" payload shows no job verdict
