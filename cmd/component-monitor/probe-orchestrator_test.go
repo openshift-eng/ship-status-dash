@@ -483,7 +483,7 @@ func TestMergeStatusesByComponent(t *testing.T) {
 			},
 		},
 		{
-			name: "unreadable junit probe with unhealthy capacity is reported as incomplete",
+			name: "unreadable junit probe with unhealthy capacity reports the capacity reason",
 			input: []ProbeResult{
 				{
 					ProbeType: ProbeTypeJUnit,
@@ -509,7 +509,6 @@ func TestMergeStatusesByComponent(t *testing.T) {
 					SubComponentSlug: "aws",
 					Status:           types.StatusDown,
 					Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "free-leases", Results: "no free leases"}},
-					Incomplete:       true,
 				},
 			},
 		},

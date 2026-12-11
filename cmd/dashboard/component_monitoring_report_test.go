@@ -1112,31 +1112,7 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 			},
 		},
 		{
-			name:   "incomplete report does not resolve the junit check id outage it omits",
-			config: perReasonTestConfig(),
-			request: &types.ComponentMonitorReportRequest{
-				ComponentMonitor: "test-monitor",
-				Statuses: []types.ComponentMonitorReportComponentStatus{
-					{
-						ComponentSlug:    "test-component",
-						SubComponentSlug: "test-subcomponent",
-						Status:           types.StatusDown,
-						Reasons:          []types.Reason{capacityReason()},
-						Incomplete:       true,
-					},
-				},
-			},
-			setupOutageManager: func(m *outage.MockOutageManager) {
-				m.ActiveOutagesCreatedBy = []types.Outage{junitCheckOutage(5, junitCheckReason(testCheckID, testJob51, "11"))}
-			},
-			wantOutages: &outageExpectations{
-				created: []createdOutageExpectation{
-					{Reasons: []types.Reason{capacityReason()}},
-				},
-			},
-		},
-		{
-			name:   "complete report without the junit check id reason resolves its outage",
+			name:   "report without the junit check id reason resolves its outage",
 			config: perReasonTestConfig(),
 			request: &types.ComponentMonitorReportRequest{
 				ComponentMonitor: "test-monitor",
@@ -1162,26 +1138,7 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 			},
 		},
 		{
-			name:   "incomplete healthy report does not resolve outages absent from it",
-			config: perReasonTestConfig(),
-			request: &types.ComponentMonitorReportRequest{
-				ComponentMonitor: "test-monitor",
-				Statuses: []types.ComponentMonitorReportComponentStatus{
-					{
-						ComponentSlug:    "test-component",
-						SubComponentSlug: "test-subcomponent",
-						Status:           types.StatusHealthy,
-						Incomplete:       true,
-					},
-				},
-			},
-			setupOutageManager: func(m *outage.MockOutageManager) {
-				m.ActiveOutagesCreatedBy = []types.Outage{junitCheckOutage(5, junitCheckReason(testCheckID, testJob51, "11"))}
-			},
-			wantOutages: &outageExpectations{},
-		},
-		{
-			name:   "complete healthy report resolves active outages",
+			name:   "healthy report resolves active per-reason outages",
 			config: perReasonTestConfig(),
 			request: &types.ComponentMonitorReportRequest{
 				ComponentMonitor: "test-monitor",

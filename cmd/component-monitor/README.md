@@ -433,12 +433,12 @@ When a `duration` is specified for a Prometheus query, the component-monitor exe
 ## Error Handling
 
 - If a probe fails to execute (network error, etc.), an error is logged but the probe continues
-
-### Errored probes and partial reports
-
-An errored probe result is not a healthy one. If every other probe for the sub-component is healthy, the sub-component is left out of the report, and the absent-report checker opens an outage if the error continues. If another probe is unhealthy, the sub-component is still reported, with `incomplete: true` on its status. The errored probe may own a check that is still failing, so for `monitoring.outage_per_reason` sub-components the dashboard does not auto-resolve active outages whose reason is missing from an incomplete status. Reasons present in it still open or update outages. The next complete report resolves anything that has recovered.
 - If the dashboard API is unavailable, errors are logged and the component-monitor continues running
 - Configuration validation errors (invalid durations, steps, or prometheus locations) cause the component-monitor to exit immediately
+
+### Errored probes
+
+An errored probe result is not a healthy one. If every other probe for the sub-component is healthy, the sub-component is left out of the report, and the absent-report checker opens an outage if the error continues. If another probe is unhealthy, the sub-component is still reported with the reasons from the probes that ran.
 
 ## Configuration Testing
 

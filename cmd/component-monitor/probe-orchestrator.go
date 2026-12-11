@@ -303,7 +303,7 @@ func (o *ProbeOrchestrator) waitForNextCycle(ctx context.Context, elapsed time.D
 // into a single unified status. It groups by (ComponentSlug, SubComponentSlug), combines all
 // reasons from unhealthy probes, and determines the most critical status when multiple probes report different statuses.
 // If there are any errored statuses and all non-errored statuses are Healthy, the component/sub-component
-// is omitted from the report. Otherwise an errored status marks the merged status Incomplete.
+// is omitted from the report.
 func mergeStatuses(probeResults []ProbeResult) []types.ComponentMonitorReportComponentStatus {
 	if len(probeResults) == 0 {
 		return []types.ComponentMonitorReportComponentStatus{}
@@ -388,14 +388,11 @@ func mergeStatusesForSubComponent(componentSlug, subComponentSlug string, group 
 		}
 	}
 
-	// An errored probe may own a still-failing reason, so the report is marked incomplete and the
-	// dashboard does not resolve outages missing from it.
 	result := &types.ComponentMonitorReportComponentStatus{
 		ComponentSlug:    componentSlug,
 		SubComponentSlug: subComponentSlug,
 		Status:           mostCriticalStatus,
 		Reasons:          allFailedReasons,
-		Incomplete:       hasError,
 	}
 	if mostCriticalStatus == types.StatusHealthy {
 		result.Reasons = nil

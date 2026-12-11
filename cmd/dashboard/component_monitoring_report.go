@@ -200,12 +200,6 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 			logger.Debug("Auto-resolve disabled, skipping healthy status processing")
 			return nil
 		}
-		// A probe errored this cycle, so an absent reason is unobserved, not recovered. Checked for
-		// Healthy too, so the flag means the same thing regardless of status.
-		if status.Incomplete {
-			logger.WithField("active_outages", len(activeOutages)).Warn("Incomplete report, skipping resolution of outages absent from it")
-			return nil
-		}
 		for i := range activeOutages {
 			p.resolveOutage(&activeOutages[i], now, monitorName, logger)
 		}
@@ -253,10 +247,6 @@ func (p *ComponentMonitorReportProcessor) processPerReason(status types.Componen
 
 	for identity, existing := range activeByIdentity {
 		if incomingIdentities.Has(identity) {
-			continue
-		}
-		if status.Incomplete {
-			logger.WithField("outage_id", existing.ID).Warn("Incomplete report, skipping resolution of outage absent from it")
 			continue
 		}
 		p.resolveOutage(existing, now, monitorName, logger)
