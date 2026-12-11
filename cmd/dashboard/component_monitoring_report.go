@@ -3,7 +3,6 @@ package main
 import (
 	"database/sql"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -24,13 +23,6 @@ const (
 	// flapWindow is the lookback period for finding recently-closed outages to reopen.
 	// Outages from the same probe that recur within this window are treated as the same issue.
 	flapWindow = 1 * time.Hour
-
-	// maxReportedLinksPerOutage caps the links one monitor reports on an outage. A long-lived
-	// check_id outage would otherwise collect a Prow link for every new failing build.
-	maxReportedLinksPerOutage int = 10
-	// reportedLinksKeepFirst is how many of the earliest reported links survive pruning, as the
-	// evidence from when the outage started. The rest of the cap goes to the newest links.
-	reportedLinksKeepFirst int = 5
 )
 
 // ComponentMonitorReportProcessor handles the business logic for processing component monitor reports.
@@ -449,68 +441,26 @@ func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, repo
 			seen.Insert(link.URL)
 		}
 	}
-	current := sets.New[string]()
-	var toAdd []types.OutageLink
 	for _, link := range reported {
 		rawURL, linkType, ok := link.Normalize()
 		if !ok {
 			logger.WithField("url", link.URL).Warn("Skipping invalid reported link")
 			continue
 		}
-		current.Insert(rawURL)
 		if seen.Has(rawURL) {
 			continue
 		}
 		seen.Insert(rawURL)
-		toAdd = append(toAdd, types.OutageLink{
-			OutageID:   outageID,
-			URL:        rawURL,
-			LinkType:   linkType,
-			ReportedBy: monitorName,
-		})
-	}
-	p.pruneReportedLinks(outageID, existing, current, len(toAdd), monitorName, logger)
-	for i := range toAdd {
-		if err := p.outageManager.AddOutageLink(&toAdd[i], monitorName); err != nil {
+		if err := p.outageManager.AddOutageLink(&types.OutageLink{
+			OutageID: outageID,
+			URL:      rawURL,
+			LinkType: linkType,
+		}, monitorName); err != nil {
 			logger.WithFields(logrus.Fields{
 				"outage_id": outageID,
-				"url":       toAdd[i].URL,
+				"url":       rawURL,
 				"error":     err,
 			}).Error("Failed to add reported link")
-		}
-	}
-}
-
-// pruneReportedLinks keeps the links this monitor reported on one outage within
-// maxReportedLinksPerOutage, so a check that keeps failing does not collect a link for every
-// failing build. Links in the current report are always kept, so they are not deleted and re-added
-// every cycle. Of the older ones, the first reportedLinksKeepFirst are kept as the evidence from
-// when the outage started, then the newest that still fit. Links a user added are never pruned.
-func (p *ComponentMonitorReportProcessor) pruneReportedLinks(outageID uint, existing []types.OutageLink, current sets.Set[string], added int, monitorName string, logger *logrus.Entry) {
-	keptCurrent := added
-	var older []types.OutageLink
-	for _, link := range existing {
-		if link.ReportedBy != monitorName {
-			continue
-		}
-		if current.Has(link.URL) {
-			keptCurrent++
-			continue
-		}
-		older = append(older, link)
-	}
-	keepNewest := max(maxReportedLinksPerOutage-reportedLinksKeepFirst-keptCurrent, 0)
-	if len(older) <= reportedLinksKeepFirst+keepNewest {
-		return
-	}
-	sort.Slice(older, func(i, j int) bool { return older[i].ID < older[j].ID })
-	for _, link := range older[reportedLinksKeepFirst : len(older)-keepNewest] {
-		if err := p.outageManager.DeleteOutageLink(outageID, link.ID, monitorName); err != nil {
-			logger.WithFields(logrus.Fields{
-				"outage_id": outageID,
-				"link_id":   link.ID,
-				"error":     err,
-			}).Error("Failed to prune reported link")
 		}
 	}
 }

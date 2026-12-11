@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +28,9 @@ type createdOutageExpectation struct {
 }
 
 type outageExpectations struct {
-	created        []createdOutageExpectation
-	updated        []types.Outage
-	links          []types.OutageLink
-	deletedLinkIDs []uint
+	created []createdOutageExpectation
+	updated []types.Outage
+	links   []types.OutageLink
 }
 
 func boolPtr(v bool) *bool {
@@ -80,7 +78,6 @@ func assertOutageExpectations(t *testing.T, m *outage.MockOutageManager, exp *ou
 			t.Errorf("added link[%d] mismatch (-want +got):\n%s", i, diff)
 		}
 	}
-	assert.ElementsMatch(t, exp.deletedLinkIDs, m.DeletedLinkIDs, "deleted link IDs")
 }
 
 func TestComponentMonitorReportProcessor_Process(t *testing.T) {
@@ -675,13 +672,6 @@ func junitCheckIDReason(jobReasons ...types.Reason) types.Reason {
 	return combined
 }
 
-// reportedLink is a link test-monitor reported on outage 5.
-func reportedLink(id uint, url string) types.OutageLink {
-	link := types.OutageLink{OutageID: 5, URL: url, LinkType: types.LinkTypeOther, ReportedBy: "test-monitor"}
-	link.ID = id
-	return link
-}
-
 func junitCheckOutage(id uint, reason types.Reason) types.Outage {
 	outage := types.Outage{
 		ComponentName:    "test-component",
@@ -1015,8 +1005,8 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 					}},
 				}},
 				links: []types.OutageLink{
-					{OutageID: 1, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther, ReportedBy: "test-monitor"},
-					{OutageID: 1, URL: prowURL(testJob52, "22"), LinkType: types.LinkTypeOther, ReportedBy: "test-monitor"},
+					{OutageID: 1, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther},
+					{OutageID: 1, URL: prowURL(testJob52, "22"), LinkType: types.LinkTypeOther},
 				},
 			},
 		},
@@ -1040,8 +1030,8 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 					junitCheckReason(testCheckID, testJob52, "22"),
 				))
 				active.Links = []types.OutageLink{
-					reportedLink(101, prowURL(testJob51, "11")),
-					reportedLink(102, prowURL(testJob52, "22")),
+					{OutageID: 5, URL: prowURL(testJob51, "11"), LinkType: types.LinkTypeOther},
+					{OutageID: 5, URL: prowURL(testJob52, "22"), LinkType: types.LinkTypeOther},
 				}
 				m.ActiveOutagesCreatedBy = []types.Outage{active}
 			},
@@ -1054,7 +1044,7 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 				},
 				// Only the new build's link is added. The links for builds 11 and 22 stay.
 				links: []types.OutageLink{
-					{OutageID: 5, URL: prowURL(testJob52, "23"), LinkType: types.LinkTypeOther, ReportedBy: "test-monitor"},
+					{OutageID: 5, URL: prowURL(testJob52, "23"), LinkType: types.LinkTypeOther},
 				},
 			},
 		},
@@ -1210,87 +1200,6 @@ func TestComponentMonitorReportProcessor_ProcessPerReason(t *testing.T) {
 				updated: []types.Outage{
 					outageWithID(5, types.Outage{EndTime: sql.NullTime{Valid: true}}),
 				},
-			},
-		},
-		{
-			name:   "reported links past the cap keep the first five and the newest",
-			config: perReasonTestConfig(),
-			request: &types.ComponentMonitorReportRequest{
-				ComponentMonitor: "test-monitor",
-				Statuses: []types.ComponentMonitorReportComponentStatus{
-					{
-						ComponentSlug:    "test-component",
-						SubComponentSlug: "test-subcomponent",
-						Status:           types.StatusDegraded,
-						Reasons:          []types.Reason{junitCheckReason(testCheckID, testJob52, "30")},
-					},
-				},
-			},
-			setupOutageManager: func(m *outage.MockOutageManager) {
-				active := junitCheckOutage(5, junitCheckReason(testCheckID, testJob52, "29"))
-				// Ten links this monitor reported for builds 20-29, plus one a user added.
-				for build := 20; build < 30; build++ {
-					active.Links = append(active.Links, reportedLink(uint(100+build), prowURL(testJob52, strconv.Itoa(build))))
-				}
-				userLink := types.OutageLink{OutageID: 5, URL: "https://issues.example.com/TRT-1", LinkType: types.LinkTypeJira}
-				userLink.ID = 99
-				active.Links = append(active.Links, userLink)
-				m.ActiveOutagesCreatedBy = []types.Outage{active}
-			},
-			wantOutages: &outageExpectations{
-				updated: []types.Outage{
-					outageWithID(5, types.Outage{Description: junitCheckReason(testCheckID, testJob52, "30").Results}),
-				},
-				links: []types.OutageLink{
-					{OutageID: 5, URL: prowURL(testJob52, "30"), ReportedBy: "test-monitor"},
-				},
-				// Builds 20-24 are the first five. Builds 26-29 and the new build 30 are the newest five.
-				deletedLinkIDs: []uint{125},
-			},
-		},
-		{
-			name:   "links in the current report are never pruned",
-			config: perReasonTestConfig(),
-			request: &types.ComponentMonitorReportRequest{
-				ComponentMonitor: "test-monitor",
-				Statuses: []types.ComponentMonitorReportComponentStatus{
-					{
-						ComponentSlug:    "test-component",
-						SubComponentSlug: "test-subcomponent",
-						Status:           types.StatusDegraded,
-						Reasons: []types.Reason{junitCheckIDReason(
-							junitCheckReason(testCheckID, testJob51, "21"),
-							junitCheckReason(testCheckID, testJob52, "40"),
-						)},
-					},
-				},
-			},
-			setupOutageManager: func(m *outage.MockOutageManager) {
-				active := junitCheckOutage(5, junitCheckIDReason(
-					junitCheckReason(testCheckID, testJob51, "21"),
-					junitCheckReason(testCheckID, testJob52, "39"),
-				))
-				// Job 5.1 still fails on build 21, the second link reported. Job 5.2 has moved on.
-				active.Links = append(active.Links, reportedLink(120, prowURL(testJob52, "20")))
-				active.Links = append(active.Links, reportedLink(121, prowURL(testJob51, "21")))
-				for build := 30; build < 40; build++ {
-					active.Links = append(active.Links, reportedLink(uint(100+build), prowURL(testJob52, strconv.Itoa(build))))
-				}
-				m.ActiveOutagesCreatedBy = []types.Outage{active}
-			},
-			wantOutages: &outageExpectations{
-				updated: []types.Outage{
-					outageWithID(5, types.Outage{Description: junitCheckIDReason(
-						junitCheckReason(testCheckID, testJob51, "21"),
-						junitCheckReason(testCheckID, testJob52, "40"),
-					).Results}),
-				},
-				links: []types.OutageLink{
-					{OutageID: 5, URL: prowURL(testJob52, "40"), ReportedBy: "test-monitor"},
-				},
-				// Kept: builds 21 and 40 (current), builds 20 and 30-33 (first five older), and
-				// builds 37-39 (the newest older links that fit in the cap). Pruned: builds 34-36.
-				deletedLinkIDs: []uint{134, 135, 136},
 			},
 		},
 		{

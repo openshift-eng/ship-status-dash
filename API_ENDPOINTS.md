@@ -124,7 +124,6 @@ Write endpoints support delegated authorization via the `X-Acting-For` HTTP head
 
 - **GET** `/api/components/{componentName}/{subComponentName}/outages/{outageId}/links` - Get all links for an outage
   - **Public:** Yes
-  - A link a component monitor reported includes `reported_by` (the monitor name). User-added links omit it.
 
 - **POST** `/api/components/{componentName}/{subComponentName}/outages/{outageId}/links` - Add a link to an outage
   - **Public:** No (requires authentication and component authorization)
@@ -165,5 +164,5 @@ Write endpoints support delegated authorization via the `X-Acting-For` HTTP head
 
 - **POST** `/api/component-monitor/report` - Submit component monitor status report
   - **Public:** No (requires service account authentication)
-  - Each `reasons[]` entry may include `links`, an array of `{url, link_type}`. Valid `link_type` values are `incident_channel_thread`, `rca`, `jira`, and `other` (default if omitted). When an outage is created, reopened, or updated from the report, new URLs become outage links with `reported_by` set to the component monitor. They are not stored on the reason row. Each outage keeps at most 10 links from one monitor: those in the current report, the first 5 it reported, and the newest that still fit. Older ones beyond that are deleted. Links a user added (no `reported_by`) are never deleted.
+  - Each `reasons[]` entry may include `links`, an array of `{url, link_type}`. Valid `link_type` values are `incident_channel_thread`, `rca`, `jira`, and `other` (default if omitted). When an outage is created, reopened, or updated from the report, new URLs become outage links. They are not stored on the reason row.
   - Each `statuses[]` entry may set `incomplete: true` when a probe for that sub-component errored, so its `reasons` may omit a check that is still failing. For `monitoring.outage_per_reason` sub-components, the dashboard then does not auto-resolve active outages whose reason is absent. Omitted means `false`.

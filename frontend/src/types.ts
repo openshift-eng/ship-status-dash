@@ -60,7 +60,6 @@ export interface OutageLink {
   url: string
   link_type: 'incident_channel_thread' | 'rca' | 'jira' | 'other'
   description?: string
-  reported_by?: string
 }
 
 export interface OutageRelationship {
