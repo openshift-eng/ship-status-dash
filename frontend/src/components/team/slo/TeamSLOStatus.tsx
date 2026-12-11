@@ -23,7 +23,9 @@ const Section = styled(Box)(({ theme }) => ({
 
 const Metrics = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flex: 1,
   flexWrap: 'wrap',
+  minWidth: 0,
   gap: theme.spacing(3),
 }))
 

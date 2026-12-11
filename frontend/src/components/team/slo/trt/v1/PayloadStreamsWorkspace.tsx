@@ -29,6 +29,7 @@ import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 const OUTCOME_PENDING = 'Pending'
 const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
+const PAYLOAD_STACK_BREAKPOINT = 800
 
 const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
 
@@ -140,7 +141,7 @@ const PayloadArticle = styled('article', {
   ...(tone === 'healthy' ? getStatusTintStyles(theme, 'Healthy', 1) : {}),
   ...(tone === 'down' ? getStatusTintStyles(theme, 'Down', 1) : {}),
   ...(tone === 'pending' ? { backgroundColor: theme.palette.action.hover } : {}),
-  [theme.breakpoints.down(800)]: {
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
     gridTemplateColumns: 'minmax(0, 1fr)',
     gap: theme.spacing(2),
   },
@@ -162,6 +163,8 @@ const FactPanel = styled(Box, {
     ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
     [theme.breakpoints.down('sm')]: {
       padding: theme.spacing(1.5),
+    },
+    [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
       ...(isPending && { paddingRight: theme.spacing(7) }),
     },
   }),
@@ -294,7 +297,7 @@ const PendingJobsArea = styled(Box)(({ theme }) => ({
   minWidth: 0,
   position: 'relative',
   zIndex: 2,
-  [theme.breakpoints.down(800)]: { gridColumn: 1, gridRow: 'auto' },
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: { gridColumn: 1, gridRow: 'auto' },
 }))
 
 const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
@@ -313,8 +316,8 @@ const PendingIcon = styled(Schedule)(({ theme }) => ({
   alignSelf: 'center',
   justifySelf: 'center',
   zIndex: 1,
-  [theme.breakpoints.down(800)]: { gridColumn: 1 },
-  [theme.breakpoints.down('sm')]: {
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
+    gridColumn: 1,
     justifySelf: 'end',
     marginRight: theme.spacing(1.5),
   },

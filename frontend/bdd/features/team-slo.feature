@@ -109,9 +109,11 @@ Feature: Team SLO workspace
     Examples:
       | width |
       | 1280  |
+      | 768   |
+      | 700   |
       | 390   |
 
-  Scenario Outline: The SLO page fits and stream links work at <width> pixels
+  Scenario Outline: SLO layout, stream navigation, completed payloads and dialog cancellation work at <width> pixels
     Given I am logged in as a TRT SLO owner
     And the browser viewport is <width> pixels wide
     When I open the TRT team SLO page with configured streams
@@ -126,6 +128,7 @@ Feature: Team SLO workspace
     Examples:
       | width |
       | 1280  |
+      | 700   |
       | 390   |
 
   Scenario: Editing a payload keeps the streak and existing link

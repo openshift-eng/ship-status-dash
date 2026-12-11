@@ -604,6 +604,8 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
   ],
 }
 
+export const mockLongUnbrokenStreamName = 'nightlystream'.repeat(8)
+
 export const mockTRTResponsiveStreams = [
   { release_controller: 'amd64', name: '5.1.0-0.nightly' },
   { release_controller: 'amd64', name: '5.1.0-0.ci' },
@@ -611,6 +613,7 @@ export const mockTRTResponsiveStreams = [
   { release_controller: 'amd64', name: '5.0.0-0.ci' },
   { release_controller: 'multi', name: '5.1.0-0.nightly-multi' },
   { release_controller: 'multi', name: '5.1.0-0.nightly-multi-release-validation' },
+  { release_controller: 'multi', name: mockLongUnbrokenStreamName },
 ]
 
 export const mockTRTResponsiveTeamSLO: TeamSLO = {
@@ -636,7 +639,7 @@ export const mockTRTResponsiveTeamSLO: TeamSLO = {
           release_controller: stream.release_controller,
           accepted: index % 2,
           met: index % 2 === 1,
-          last_accepted_at: trtOccurredAt,
+          last_accepted_at: stream.name === mockLongUnbrokenStreamName ? undefined : trtOccurredAt,
         })),
       },
     },

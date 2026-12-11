@@ -13,6 +13,7 @@ import {
   mockLongUnbrokenJobName,
   mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
+  mockLongUnbrokenStreamName,
   mockTRTPayloadItem,
   mockTRTPendingTeamSLO,
   mockTRTQualifierStatesItem,
@@ -116,6 +117,7 @@ Then('the SLO summary and all configured streams fit without clipping', async ({
   await expect(summary).toBeVisible()
   await expectContentFits(summary)
   await expectContentFits(summary.locator('.MuiChip-label'))
+  await expectContentFits(summary.getByText(mockLongUnbrokenStreamName, { exact: true }))
   for (const stream of mockTRTResponsiveStreams) {
     const chip = summary.locator(`a[href="#stream-${stream.name}"]`)
     await expect(chip).toBeVisible()
@@ -137,6 +139,7 @@ Then('all payload facts and controls fit without clipping', async ({ page }) => 
   await expectContentFits(page.getByRole('article').locator('dd, dd .MuiChip-label, button'))
   for (const toggle of await page.getByRole('button', { name: /Failed blocking jobs/ }).all()) {
     const box = await toggle.boundingBox()
+    expect(box).not.toBeNull()
     expect(box!.height).toBeGreaterThanOrEqual(44)
   }
 })
@@ -341,7 +344,7 @@ Then(
     ])
     expect(factsBox).not.toBeNull()
     expect(jobsBox).not.toBeNull()
-    if (width === 390) {
+    if (width < 800) {
       expect(jobsBox!.y).toBeGreaterThanOrEqual(factsBox!.y + factsBox!.height)
       expect(Math.abs(jobsBox!.x - factsBox!.x)).toBeLessThan(1)
       expect(Math.abs(jobsBox!.width - factsBox!.width)).toBeLessThan(1)
