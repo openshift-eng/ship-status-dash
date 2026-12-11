@@ -16,11 +16,16 @@ const Section = styled(Box)(({ theme }) => ({
   padding: theme.spacing(3),
   marginBottom: theme.spacing(3),
   border: `1px solid ${theme.palette.divider}`,
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(2),
+  },
 }))
 
 const Metrics = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flex: 1,
   flexWrap: 'wrap',
+  minWidth: 0,
   gap: theme.spacing(3),
 }))
 
@@ -42,6 +47,7 @@ const MetricValue = styled(Typography)({
 
 const WorstMissValue = styled(MetricValue)({
   fontSize: '1.1rem',
+  overflowWrap: 'anywhere',
 })
 
 const ChipRow = styled(Box)(({ theme }) => ({
@@ -54,30 +60,45 @@ const EvalRow = styled(Box)(({ theme }) => ({
   display: 'flex',
   gap: theme.spacing(4),
   alignItems: 'flex-start',
+  [theme.breakpoints.down('md')]: {
+    flexDirection: 'column',
+    gap: theme.spacing(2),
+  },
 }))
 
 const StreamChipsPanel = styled(Box)(({ theme }) => ({
   flex: 1,
+  alignSelf: 'stretch',
   minWidth: 0,
   display: 'flex',
   flexDirection: 'column',
   gap: theme.spacing(1),
 }))
 
-const StreamChip = styled(Chip)({
+const StreamChip = styled(Chip)(({ theme }) => ({
   fontSize: '0.8125rem',
-})
+  maxWidth: '100%',
+  height: 'auto',
+  minHeight: theme.spacing(4),
+  '& .MuiChip-label': {
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    padding: theme.spacing(0.75, 1.5),
+  },
+}))
 
 const ControllerSection = styled(Box)(({ theme }) => ({
   marginBottom: theme.spacing(1),
 }))
 
-const ControllerChip = styled(Chip)(({ theme }) => ({
+const ControllerChip = styled(StreamChip)(({ theme }) => ({
   borderRadius: theme.spacing(0.5),
-  height: 28,
   fontSize: '0.75rem',
   fontWeight: 600,
   marginBottom: theme.spacing(0.5),
+  '& .MuiChip-label': {
+    padding: theme.spacing(0.75, 1),
+  },
 }))
 
 interface TeamSLOStatusProps {

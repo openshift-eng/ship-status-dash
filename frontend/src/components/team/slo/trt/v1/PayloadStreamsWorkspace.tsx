@@ -29,6 +29,7 @@ import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 const OUTCOME_PENDING = 'Pending'
 const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
+const PAYLOAD_STACK_BREAKPOINT = 800
 
 const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
 
@@ -83,6 +84,7 @@ const payloadTintStatus = (outcome?: string): string | undefined => {
 
 const Header = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flexWrap: 'wrap',
   justifyContent: 'space-between',
   alignItems: 'center',
   gap: theme.spacing(2),
@@ -102,14 +104,19 @@ const StreamWell = styled(Card, {
     ? `1px solid ${getStatusChipColor(theme, status)}66`
     : `1px solid ${theme.palette.divider}`,
   scrollMarginTop: theme.spacing(10),
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(2),
+  },
 }))
 
 const StreamHead = styled(Box)(({ theme }) => ({
   display: 'flex',
+  flexWrap: 'wrap',
   justifyContent: 'space-between',
   alignItems: 'center',
   gap: theme.spacing(1),
   marginBottom: theme.spacing(1),
+  overflowWrap: 'anywhere',
 }))
 
 const PayloadList = styled(Box)({
@@ -123,6 +130,7 @@ const PayloadArticle = styled('article', {
   shouldForwardProp: (prop) => prop !== 'tone',
 })<{ tone?: RowTone }>(({ theme, tone }) => ({
   display: 'grid',
+  minWidth: 0,
   gridTemplateColumns: 'minmax(240px, 0.7fr) minmax(0, 1.5fr)',
   gap: theme.spacing(3),
   alignItems: tone === 'healthy' ? 'center' : 'start',
@@ -133,8 +141,9 @@ const PayloadArticle = styled('article', {
   ...(tone === 'healthy' ? getStatusTintStyles(theme, 'Healthy', 1) : {}),
   ...(tone === 'down' ? getStatusTintStyles(theme, 'Down', 1) : {}),
   ...(tone === 'pending' ? { backgroundColor: theme.palette.action.hover } : {}),
-  '@media (max-width: 800px)': {
-    gridTemplateColumns: '1fr',
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
+    gridTemplateColumns: 'minmax(0, 1fr)',
+    gap: theme.spacing(2),
   },
 }))
 
@@ -146,8 +155,17 @@ const FactPanel = styled(Box, {
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.spacing(1),
   padding: theme.spacing(1.5, 2),
+  gridColumn: 1,
   gridRow: 1,
+  minWidth: 0,
+  overflowWrap: 'anywhere',
   ...(pendingWithoutJobs && { gridColumn: '1 / -1' }),
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(1.5),
+  },
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
+    ...(pendingWithoutJobs && { paddingRight: theme.spacing(7) }),
+  },
 }))
 
 const FactList = styled('dl')(({ theme }) => ({
@@ -213,6 +231,7 @@ const JobsToggle = styled(Button)(({ theme }) => ({
   fontWeight: 600,
   color: theme.palette.text.primary,
   whiteSpace: 'normal',
+  minHeight: theme.spacing(5.5),
   '&:hover': {
     backgroundColor: 'transparent',
   },
@@ -248,6 +267,7 @@ const CauseRow = styled(Box, {
   gap: theme.spacing(1),
   alignItems: 'center',
   padding: theme.spacing(1),
+  overflowWrap: 'anywhere',
   backgroundColor: theme.palette.action.hover,
   outline: highlighted ? `2px solid ${theme.palette.primary.main}` : 'none',
   '& + &': {
@@ -269,13 +289,19 @@ const ClearJobs = styled(Box)({
   height: '100%',
 })
 
-const PendingJobsArea = styled(Box)({
+const PendingJobsArea = styled(Box)(({ theme }) => ({
+  display: 'grid',
   gridColumn: 2,
   gridRow: 1,
   minWidth: 0,
   position: 'relative',
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: { gridColumn: 1, gridRow: 'auto' },
+}))
+
+const PendingJobsContent = styled(Box)({
+  gridArea: '1 / 1',
+  minWidth: 0,
   zIndex: 2,
-  '@media (max-width: 800px)': { gridColumn: 1 },
 })
 
 const ClearJobsIcon = styled(CheckCircle)(({ theme }) => ({
@@ -289,12 +315,20 @@ const PendingIcon = styled(Schedule)(({ theme }) => ({
   fontSize: theme.spacing(5),
   opacity: 0.2,
   pointerEvents: 'none',
-  gridColumn: 2,
+  gridColumn: 1,
   gridRow: 1,
   alignSelf: 'center',
   justifySelf: 'center',
   zIndex: 1,
-  '@media (max-width: 800px)': { gridColumn: 1 },
+}))
+
+const PendingStatusIcon = styled(PendingIcon)(({ theme }) => ({
+  gridColumn: 2,
+  [theme.breakpoints.down(PAYLOAD_STACK_BREAKPOINT)]: {
+    gridColumn: 1,
+    justifySelf: 'end',
+    marginRight: theme.spacing(1.5),
+  },
 }))
 
 const PendingJobList = styled('ul')(({ theme }) => ({
@@ -305,6 +339,10 @@ const PendingJobList = styled('ul')(({ theme }) => ({
   margin: 0,
   overflowWrap: 'anywhere',
   padding: 0,
+  '& a': {
+    display: 'inline-block',
+    padding: theme.spacing(0.75, 0),
+  },
 }))
 
 const JobList = styled(Box)(({ theme }) => ({
@@ -366,7 +404,12 @@ const PassLine = styled(Box)(({ theme }) => ({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: theme.spacing(0.75),
+  overflowWrap: 'anywhere',
 }))
+
+const CompletedJobsArea = styled(Box)({
+  minWidth: 0,
+})
 
 const causeDomId = (itemKey: string, noteId: string, index: number) =>
   `cause-${slugify(itemKey) || 'payload'}-${index}-${slugify(noteId) || 'cause'}`
@@ -402,24 +445,27 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
   }
   return (
     <PendingJobsArea>
-      <JobsToggle
-        aria-expanded={jobsOpen}
-        startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
-        onClick={() => setJobsOpen((open) => !open)}
-      >
-        Failed blocking jobs with exhausted retries
-      </JobsToggle>
-      {jobsOpen && (
-        <PendingJobList>
-          {jobs.map((job) => (
-            <li key={job.name}>
-              <Link href={job.url} target="_blank" rel="noopener noreferrer">
-                {job.name}
-              </Link>
-            </li>
-          ))}
-        </PendingJobList>
-      )}
+      <PendingIcon data-testid="ScheduleIcon" aria-hidden="true" />
+      <PendingJobsContent>
+        <JobsToggle
+          aria-expanded={jobsOpen}
+          startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
+          onClick={() => setJobsOpen((open) => !open)}
+        >
+          Failed blocking jobs with exhausted retries
+        </JobsToggle>
+        {jobsOpen && (
+          <PendingJobList>
+            {jobs.map((job) => (
+              <li key={job.name}>
+                <Link href={job.url} target="_blank" rel="noopener noreferrer">
+                  {job.name}
+                </Link>
+              </li>
+            ))}
+          </PendingJobList>
+        )}
+      </PendingJobsContent>
     </PendingJobsArea>
   )
 }
@@ -687,11 +733,13 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           </EditAction>
         )}
       </FactPanel>
-      {isPending && <PendingIcon data-testid="ScheduleIcon" aria-hidden="true" />}
+      {isPending && row.details.jobs.length === 0 && (
+        <PendingStatusIcon data-testid="ScheduleIcon" aria-hidden="true" />
+      )}
       {isPending ? (
         <PendingJobs jobs={row.details.jobs} />
       ) : (
-        <Box>
+        <CompletedJobsArea>
           <FailedJobs
             itemKey={row.item_key}
             jobs={row.details.jobs}
@@ -699,7 +747,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
             highlightedCause={highlightedCause}
             onFocusCause={onFocusCause}
           />
-        </Box>
+        </CompletedJobsArea>
       )}
     </PayloadArticle>
   )

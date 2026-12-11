@@ -89,7 +89,7 @@ Feature: Team SLO workspace
     And the "5.1.0-0.ci" stream has no status tint
     And the "nightly-pending" payload has a neutral Pending phase and a release controller link
     And the "ci-pending" payload has a neutral Pending phase and a release controller link
-    And the "nightly-pending" payload shows its start time beside the Pending phase with the clock aligned to the row status icon
+    And the "nightly-pending" payload shows its start time beside the Pending phase with the clock behind the jobs
     And the "nightly-pending" payload shows the exhausted job link and qualifier
     And the "nightly-pending" payload shows its investigation link
     And the "ci-pending" payload shows no job verdict
@@ -101,11 +101,34 @@ Feature: Team SLO workspace
     And the browser viewport is <width> pixels wide
     When I open the TRT team SLO page with pending payloads
     Then the "nightly-pending" payload job list fits without extra space
+    And the "nightly-pending" payload jobs follow the facts at <width> pixels
+    And the "nightly-rejected" payload jobs follow the facts at <width> pixels
+    And the pending jobs can be collapsed and expanded without overlapping facts
     And the "ci-pending" payload only takes up space for its metadata
 
     Examples:
       | width |
       | 1280  |
+      | 768   |
+      | 700   |
+      | 390   |
+
+  Scenario Outline: SLO layout, stream navigation, completed payloads and dialog cancellation work at <width> pixels
+    Given I am logged in as a TRT SLO owner
+    And the browser viewport is <width> pixels wide
+    When I open the TRT team SLO page with configured streams
+    Then the SLO summary and all configured streams fit without clipping
+    And all payload facts and controls fit without clipping
+    And the completed payload without jobs remains readable
+    When I follow the multi stream from the SLO summary
+    Then the multi stream is brought into view
+    When I open Add payload and cancel
+    Then the payload dialog is closed
+
+    Examples:
+      | width |
+      | 1280  |
+      | 700   |
       | 390   |
 
   Scenario: Editing a payload keeps the streak and existing link

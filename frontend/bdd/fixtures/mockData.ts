@@ -604,6 +604,61 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
   ],
 }
 
+export const mockLongUnbrokenStreamName = 'nightlystream'.repeat(8)
+
+export const mockTRTResponsiveStreams = [
+  { release_controller: 'amd64', name: '5.1.0-0.nightly' },
+  { release_controller: 'amd64', name: '5.1.0-0.ci' },
+  { release_controller: 'amd64', name: '5.0.0-0.nightly' },
+  { release_controller: 'amd64', name: '5.0.0-0.ci' },
+  { release_controller: 'multi', name: '5.1.0-0.nightly-multi' },
+  { release_controller: 'multi', name: '5.1.0-0.nightly-multi-release-validation' },
+  { release_controller: 'multi', name: mockLongUnbrokenStreamName },
+]
+
+export const mockTRTResponsiveTeamSLO: TeamSLO = {
+  ...mockTRTPendingTeamSLO,
+  workspace: {
+    kind: 'payload_streams',
+    schema_version: 1,
+    spec: {
+      window: '24h',
+      min_accepted: 1,
+      recent_payloads: 2,
+      streams: mockTRTResponsiveStreams,
+    },
+  },
+  evaluations: [
+    {
+      ...trtEvaluation,
+      result: {
+        window: '24h',
+        target: { min_accepted: 1 },
+        streams: mockTRTResponsiveStreams.map((stream, index) => ({
+          key: stream.name,
+          release_controller: stream.release_controller,
+          accepted: index % 2,
+          met: index % 2 === 1,
+          last_accepted_at: stream.name === mockLongUnbrokenStreamName ? undefined : trtOccurredAt,
+        })),
+      },
+    },
+  ],
+  items: [
+    ...mockTRTPendingTeamSLO.items,
+    {
+      ...mockTRTQualifierStatesItem,
+      id: 22,
+      item_key: '5.1.0-0.nightly-multi-2026-09-25-120000',
+      group_key: '5.1.0-0.nightly-multi',
+      details: {
+        ...mockTRTQualifierStatesItem.details,
+        finished_at: trtOccurredAt,
+      },
+    },
+  ],
+}
+
 export const mockTRTMarkdownTeamSLO: TeamSLO = {
   ...mockTRTTeamSLO,
   items: [

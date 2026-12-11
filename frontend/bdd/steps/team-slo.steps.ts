@@ -13,9 +13,12 @@ import {
   mockLongUnbrokenJobName,
   mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
+  mockLongUnbrokenStreamName,
   mockTRTPayloadItem,
   mockTRTPendingTeamSLO,
   mockTRTQualifierStatesItem,
+  mockTRTResponsiveStreams,
+  mockTRTResponsiveTeamSLO,
   mockTRTSLOUser,
 } from '../fixtures/mockData'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -84,6 +87,95 @@ When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Add payload' })).toBeVisible()
 })
 
+When('I open the TRT team SLO page with configured streams', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))
+  await installTRTSLOMocks(page, mockTRTResponsiveTeamSLO)
+  await new TeamSLOPage(page).goto('TRT')
+  await expect(page.getByRole('button', { name: 'Add payload' })).toBeVisible()
+})
+
+const expectContentFits = async (locator: Locator) => {
+  expect(await locator.count()).toBeGreaterThan(0)
+  for (const element of await locator.all()) {
+    await expect(element).toBeVisible()
+    expect(
+      await element.evaluate((node) => {
+        const bounds = node.getBoundingClientRect()
+        return (
+          node.scrollWidth <= node.clientWidth + 1 &&
+          bounds.left >= 0 &&
+          bounds.right <= document.documentElement.clientWidth + 1
+        )
+      }),
+      `Content should fit: ${await element.textContent()}`,
+    ).toBe(true)
+  }
+}
+
+Then('the SLO summary and all configured streams fit without clipping', async ({ page }) => {
+  const summary = page.locator('#slo')
+  await expect(summary).toBeVisible()
+  await expectContentFits(summary)
+  await expectContentFits(summary.locator('.MuiChip-label'))
+  await expectContentFits(summary.getByText(mockLongUnbrokenStreamName, { exact: true }))
+  for (const stream of mockTRTResponsiveStreams) {
+    const chip = summary.locator(`a[href="#stream-${stream.name}"]`)
+    await expect(chip).toBeVisible()
+    await expect(chip).toHaveAttribute('href', `#stream-${stream.name}`)
+    const well = page.locator(`[id="stream-${stream.name}"]`)
+    await expectContentFits(well)
+    await expectContentFits(well.getByText(stream.name, { exact: true }))
+    await expectContentFits(well.getByText(/^SLO (met|missed)$/))
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true)
+})
+
+Then('all payload facts and controls fit without clipping', async ({ page }) => {
+  await expectContentFits(page.getByRole('article'))
+  await expectContentFits(page.getByRole('article').locator('dd, dd .MuiChip-label, button'))
+  for (const toggle of await page.getByRole('button', { name: /Failed blocking jobs/ }).all()) {
+    const box = await toggle.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.height).toBeGreaterThanOrEqual(44)
+  }
+})
+
+Then('the completed payload without jobs remains readable', async ({ page }) => {
+  const row = payloadRow(page, '5.1.0-0.nightly-multi-2026-09-25-120000')
+  await expectContentFits(row.locator('dd'))
+  await expect(row.getByText('Accepted', { exact: true })).toBeVisible()
+  await expect(row.getByText('Finished 16 minutes ago', { exact: true })).toBeVisible()
+  await expect(row.getByTestId('CheckCircleIcon')).toBeVisible()
+})
+
+When('I follow the multi stream from the SLO summary', async ({ page }) => {
+  await page
+    .locator('#slo')
+    .getByRole('link', { name: '5.1.0-0.nightly-multi: SLO missed' })
+    .click()
+})
+
+Then('the multi stream is brought into view', async ({ page }) => {
+  await expect(page).toHaveURL(/#stream-5\.1\.0-0\.nightly-multi$/)
+  const heading = page.getByText('5.1.0-0.nightly-multi', { exact: true }).last()
+  await expect(heading).toBeInViewport()
+})
+
+When('I open Add payload and cancel', async ({ page }) => {
+  await page.getByRole('button', { name: 'Add payload' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+})
+
+Then('the payload dialog is closed', async ({ page }) => {
+  await expect(page.getByRole('dialog')).toBeHidden()
+})
+
 Then('the {string} stream shows payloads {string} in order', async ({ page }, stream, keys) => {
   const rows = page.locator(`[id="stream-${stream}"]`).getByRole('article')
   const expected = keys.split(', ')
@@ -133,14 +225,14 @@ Then(
 )
 
 Then(
-  'the {string} payload shows its start time beside the Pending phase with the clock aligned to the row status icon',
+  'the {string} payload shows its start time beside the Pending phase with the clock behind the jobs',
   async ({ page }, key) => {
     const row = payloadRow(page, key)
     const phase = row.locator('.MuiChip-root').filter({ hasText: /^Pending$/ })
     const phaseValue = phase.locator('..')
     await expect(phaseValue.getByText('Started 15 minutes ago', { exact: true })).toBeVisible()
     await expect(phaseValue.getByTestId('ScheduleIcon')).toHaveCount(0)
-    await expectClockCenteredInStatusColumn(row)
+    await expectClockBehindJobs(row)
   },
 )
 
@@ -238,6 +330,76 @@ Then('the {string} payload job list fits without extra space', async ({ page }, 
   expect(fits).toBe(true)
   expect(gapBelowContent, 'Unused space below pending content').toBeLessThan(8)
 })
+
+Then(
+  'the {string} payload jobs follow the facts at {int} pixels',
+  async ({ page }, key: string, width: number) => {
+    const row = payloadRow(page, key)
+    const facts = row.locator('dl').locator('..')
+    const toggle = row.getByRole('button', { name: /Failed blocking jobs/ })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const [factsBox, jobsBox] = await Promise.all([
+      facts.boundingBox(),
+      toggle.locator('..').boundingBox(),
+    ])
+    expect(factsBox).not.toBeNull()
+    expect(jobsBox).not.toBeNull()
+    if (width < 800) {
+      expect(jobsBox!.y).toBeGreaterThanOrEqual(factsBox!.y + factsBox!.height)
+      expect(Math.abs(jobsBox!.x - factsBox!.x)).toBeLessThan(1)
+      expect(Math.abs(jobsBox!.width - factsBox!.width)).toBeLessThan(1)
+    } else {
+      expect(jobsBox!.x).toBeGreaterThanOrEqual(factsBox!.x + factsBox!.width)
+      expect(Math.abs(jobsBox!.y - factsBox!.y)).toBeLessThan(1)
+    }
+    if (key === 'nightly-pending') {
+      await expectClockBehindJobs(row)
+    }
+  },
+)
+
+Then(
+  'the pending jobs can be collapsed and expanded without overlapping facts',
+  async ({ page }) => {
+    const row = payloadRow(page, 'nightly-pending')
+    const toggle = row.getByRole('button', { name: 'Failed blocking jobs with exhausted retries' })
+    const job = row.getByRole('link', { name: 'exhausted-e2e-job' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(job).toHaveCount(0)
+    await expect(row.getByRole('link', { name: 'Release controller' })).toBeVisible()
+    await expectClockBehindJobs(row)
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(job).toBeVisible()
+    await expectClockBehindJobs(row)
+  },
+)
+
+const expectClockBehindJobs = async (row: Locator) => {
+  const clock = row.getByTestId('ScheduleIcon')
+  const jobs = row.getByRole('button', { name: /Failed blocking jobs/ }).locator('..')
+  const facts = row.locator('dl').locator('..')
+  await expect(clock).toBeVisible()
+  const [clockBox, jobsBox, factsBox] = await Promise.all([
+    clock.boundingBox(),
+    jobs.boundingBox(),
+    facts.boundingBox(),
+  ])
+  expect(clockBox).not.toBeNull()
+  expect(jobsBox).not.toBeNull()
+  expect(factsBox).not.toBeNull()
+  expect(
+    Math.abs(clockBox!.x + clockBox!.width / 2 - jobsBox!.x - jobsBox!.width / 2),
+  ).toBeLessThan(1)
+  expect(
+    Math.abs(clockBox!.y + clockBox!.height / 2 - jobsBox!.y - jobsBox!.height / 2),
+  ).toBeLessThan(1)
+  expect(
+    clockBox!.x >= factsBox!.x + factsBox!.width || clockBox!.y >= factsBox!.y + factsBox!.height,
+    'The Pending clock stays outside the facts panel',
+  ).toBe(true)
+}
 
 Then('the {string} payload only takes up space for its metadata', async ({ page }, key) => {
   const row = payloadRow(page, key)
