@@ -16,6 +16,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 	apimachineryerrors "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/cmd/component-monitor/junit"
 	"ship-status-dash/pkg/config"
@@ -135,9 +136,10 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string, kubeconfigDir 
 	}
 
 	resolvedBySub := make(map[types.SubComponentRef]time.Duration)
-	// Entries are scheduled independently, so a report can hold one entry's result without its
-	// sibling's. Sharing a check_id across entries would let that partial report resolve the outage.
-	checkIDsBySub := make(map[types.SubComponentRef]map[string]struct{})
+	// Entries are scheduled independently, so a report can hold one junit_monitor's result without
+	// a sibling's. Both report Type=junit, so that partial report could update or resolve the
+	// sibling's outage.
+	junitSubs := sets.New[types.SubComponentRef]()
 
 	for _, component := range cfg.Components {
 		resolved, freqErr := resolvedComponentFrequency(component, frequency)
@@ -168,17 +170,11 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string, kubeconfigDir 
 			if err := validateJUnitMonitor(component); err != nil {
 				errs = append(errs, err)
 			}
-			if checkID := strings.TrimSpace(component.JUnitMonitor.CheckID); checkID != "" {
-				key := types.SubComponentRef{ComponentSlug: component.ComponentSlug, SubSlug: component.SubComponentSlug}
-				if _, dup := checkIDsBySub[key][checkID]; dup {
-					errs = append(errs, fmt.Errorf("check_id %q is used by more than one junit_monitor on component %s/%s; list every job for that check in one junit_monitor", checkID, component.ComponentSlug, component.SubComponentSlug))
-				} else {
-					if checkIDsBySub[key] == nil {
-						checkIDsBySub[key] = make(map[string]struct{})
-					}
-					checkIDsBySub[key][checkID] = struct{}{}
-				}
+			key := types.SubComponentRef{ComponentSlug: component.ComponentSlug, SubSlug: component.SubComponentSlug}
+			if junitSubs.Has(key) {
+				errs = append(errs, fmt.Errorf("more than one junit_monitor on component %s/%s; list every job for that sub-component in one junit_monitor", component.ComponentSlug, component.SubComponentSlug))
 			}
+			junitSubs.Insert(key)
 		}
 
 		if component.JiraMonitor != nil {
@@ -233,10 +229,11 @@ func validateJUnitMonitor(component types.MonitoringComponent) error {
 	default:
 		return fmt.Errorf("group_by for junit_monitor on component %s must be %q or %q, got %q", label, types.JUnitGroupByJob, types.JUnitGroupByLeaseResourcePrefix, m.GroupBy)
 	}
-	if m.CheckID != "" && strings.TrimSpace(m.CheckID) == "" {
+	checkID := strings.TrimSpace(m.CheckID)
+	if m.CheckID != "" && checkID == "" {
 		return fmt.Errorf("check_id for junit_monitor on component %s must not be blank", label)
 	}
-	if strings.TrimSpace(m.CheckID) != "" && groupBy == types.JUnitGroupByLeaseResourcePrefix {
+	if checkID != "" && groupBy == types.JUnitGroupByLeaseResourcePrefix {
 		return fmt.Errorf("check_id cannot be used with group_by %q for junit_monitor on component %s", types.JUnitGroupByLeaseResourcePrefix, label)
 	}
 	if m.AlertOnNoRecentRun && groupBy == types.JUnitGroupByLeaseResourcePrefix {

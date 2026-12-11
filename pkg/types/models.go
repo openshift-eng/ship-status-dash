@@ -377,6 +377,9 @@ type OutageLink struct {
 	URL         string   `json:"url" gorm:"column:url;not null"`
 	LinkType    LinkType `json:"link_type" gorm:"column:link_type;not null;default:'other'"`
 	Description string   `json:"description" gorm:"column:description;type:text"`
+	// ReportedBy is the component monitor that reported this link from a probe reason. Empty for
+	// links a user added. Only reported links are pruned to the per-outage cap.
+	ReportedBy string `json:"reported_by,omitempty" gorm:"column:reported_by"`
 }
 
 // RelationshipType represents the type of relationship between two outages.

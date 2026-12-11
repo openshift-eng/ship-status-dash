@@ -270,20 +270,26 @@ func TestLoadAndValidateConfigJUnit(t *testing.T) {
 			m.GroupBy = types.JUnitGroupByLeaseResourcePrefix
 			m.CheckID = "create-hostedcluster"
 		})), wantErr: "check_id cannot be used with group_by"},
-		{name: "check id shared by two junit monitors on one sub-component", cfg: entries(
+		{name: "two junit monitors on one sub-component", cfg: entries(
+			entry("build01", valid()),
+			entry("build01", patch(func(m *types.JUnitMonitor) {
+				m.JobNames = []string{"periodic-build-farm-canary-build01-5.2"}
+			})),
+		), wantErr: "more than one junit_monitor on component build-farm/build01"},
+		{name: "two junit monitors sharing a check id on one sub-component", cfg: entries(
 			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
 			entry("build01", patch(func(m *types.JUnitMonitor) {
 				m.JobNames = []string{"periodic-build-farm-canary-build01-5.2"}
 				m.CheckID = " create-hostedcluster "
 			})),
-		), wantErr: `check_id "create-hostedcluster" is used by more than one junit_monitor on component build-farm/build01`},
-		{name: "different check ids on one sub-component", cfg: entries(
-			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
-			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "destroy-hostedcluster" })),
-		)},
+		), wantErr: "more than one junit_monitor on component build-farm/build01"},
 		{name: "same check id on different sub-components", cfg: entries(
 			entry("build01", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
 			entry("build02", patch(func(m *types.JUnitMonitor) { m.CheckID = "create-hostedcluster" })),
+		)},
+		{name: "junit monitor alongside a systemd monitor entry on one sub-component", cfg: entries(
+			entry("build01", valid()),
+			types.MonitoringComponent{ComponentSlug: "build-farm", SubComponentSlug: "build01", SystemdMonitor: &types.SystemdMonitor{Unit: "kubelet.service"}},
 		)},
 	}
 

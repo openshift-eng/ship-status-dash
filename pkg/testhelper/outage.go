@@ -90,6 +90,9 @@ func OutageLinkCompareOptions(want types.OutageLink) cmp.Options {
 	if want.LinkType == "" {
 		ignore = append(ignore, "LinkType")
 	}
+	if want.ReportedBy == "" {
+		ignore = append(ignore, "ReportedBy")
+	}
 	return cmp.Options{
 		cmpopts.IgnoreFields(types.OutageLink{}, ignore...),
 	}

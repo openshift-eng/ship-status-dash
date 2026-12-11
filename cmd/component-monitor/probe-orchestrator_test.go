@@ -433,7 +433,7 @@ func TestMergeStatusesByComponent(t *testing.T) {
 			},
 		},
 		{
-			name: "junit reasons sharing a check id merge, prometheus capacity stays separate",
+			name: "junit check id reason and prometheus capacity reason stay separate",
 			input: []ProbeResult{
 				{
 					ProbeType: ProbeTypeJUnit,
@@ -444,8 +444,11 @@ func TestMergeStatusesByComponent(t *testing.T) {
 						Reasons: []types.Reason{{
 							Type:    types.CheckTypeJUnit,
 							Check:   "create-hostedcluster",
-							Results: "job-5.2: build 22 failed",
-							Links:   []types.ReportedLink{{URL: "https://prow.example/job-5.2/22", LinkType: types.LinkTypeOther}},
+							Results: "job-5.1: build 11 failed\n\njob-5.2: build 22 failed",
+							Links: []types.ReportedLink{
+								{URL: "https://prow.example/job-5.1/11", LinkType: types.LinkTypeOther},
+								{URL: "https://prow.example/job-5.2/22", LinkType: types.LinkTypeOther},
+							},
 						}},
 					},
 				},
@@ -456,20 +459,6 @@ func TestMergeStatusesByComponent(t *testing.T) {
 						SubComponentSlug: "aws",
 						Status:           types.StatusDown,
 						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus, Check: "boskos_resources{state=\"free\"} > 0", Results: "no free leases"}},
-					},
-				},
-				{
-					ProbeType: ProbeTypeJUnit,
-					ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
-						ComponentSlug:    "boskos-hypershift",
-						SubComponentSlug: "aws",
-						Status:           types.StatusDegraded,
-						Reasons: []types.Reason{{
-							Type:    types.CheckTypeJUnit,
-							Check:   "create-hostedcluster",
-							Results: "job-5.1: build 11 failed",
-							Links:   []types.ReportedLink{{URL: "https://prow.example/job-5.1/11", LinkType: types.LinkTypeOther}},
-						}},
 					},
 				},
 			},

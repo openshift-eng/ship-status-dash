@@ -66,10 +66,12 @@ Use this for Prow jobs that write a JUnit file into `test-platform-results-publi
 
 If omitted, **junit_monitor.severity** defaults to **Degraded**.
 
+A sub-component has at most one `junit_monitor` entry, and config validation rejects a second one. Entries are scheduled on their own, so a report could carry one entry's result without a sibling's. Both report `Type: junit`, so that partial report could update or resolve the sibling's outage. List every job for the sub-component in one entry.
+
 **Fields:**
 
 - `job_names` (required): Prow job names. The prober does not discover jobs. Each job contributes up to `history_runs` recent finished builds.
-- `artifact_path` (required): literal object path under the build id, shared by every `job_names` entry. The prober does not substitute a per-job test directory. For example `artifacts/junit_canary.xml`, or install JUnit at `artifacts/<test-dir>/gather-must-gather/artifacts/junit_install.xml`. Jobs whose `<test-dir>` differs need separate monitors.
+- `artifact_path` (required): literal object path under the build id, shared by every `job_names` entry. The prober does not substitute a per-job test directory. For example `artifacts/junit_canary.xml`, or install JUnit at `artifacts/<test-dir>/gather-must-gather/artifacts/junit_install.xml`. Jobs whose `<test-dir>` differs need separate monitors, on separate sub-components.
 - `testcase_prefix`: when set, only testcase names with this prefix are scored. A file with no matching case is skipped. If every looked-at build in the job is skipped that way, the probe returns an error. When omitted, any failed case counts, and a file with zero tests is a failure.
 - `alert_on_no_recent_run`: when true, the newest finished build whose `started.json` is older than `max_age` opens an outage. An unfinished id in `latest-build.txt` is skipped first. `max_age` is required then. Build-farm monitors set this. It cannot be combined with `group_by: lease-resource-prefix`.
 - `missing_artifact_unhealthy`: when true (the default), a finished build with no `artifact_path` is a failure pattern and can meet `failed_runs_threshold`. When false, that build is left out of the count. If that leaves a job with no scored run, the probe returns an error instead of Healthy. A `testcase_prefix` that matches nothing in the window does the same.
@@ -157,10 +159,10 @@ Without `check_id`, `group_by: job` reports one reason per failing job, so `moni
 Set `check_id` to group those jobs by the monitored check instead:
 
 - Each job is still scored on its own with this monitor's `history_runs`, `failed_runs_threshold`, `max_age`, and `alert_on_no_recent_run`. Failures are never pooled across jobs, so two jobs that each fail once do not meet a threshold of 2.
-- Every unhealthy job reports `Reason.Check` = `check_id`. Its `Results` text is prefixed with the job name. The reasons are merged into one, with each job's evidence as its own paragraph, sorted by job name.
-- Each failing job also reports a Prow link to its newest failing build (or its stale build). The dashboard adds new links to the outage, so it keeps evidence from every job that failed while it was open. Monitors without `check_id` report no links.
+- The monitor reports one reason with `Reason.Check` = `check_id`. Its `Results` hold each unhealthy job's evidence as its own paragraph, prefixed with the job name, in `job_names` order.
+- The reason also carries a Prow link to each failing job's newest failing build (or its stale build). The dashboard adds new links to the outage, so it keeps evidence from jobs that failed while it was open. To stop a long-lived outage from collecting a link for every failing build, the dashboard keeps at most 10 links per outage from one monitor: the links in the current report, the first 5 it reported, and the newest that still fit. Links a user added are never removed. Monitors without `check_id` report no links.
 - A passing job contributes nothing. It does not mask or clear another job's failure. The outage resolves only when no job in the check is unhealthy.
-- List every job for a check in one `junit_monitor` entry. Config validation rejects a `check_id` used by more than one `junit_monitor` entry on the same sub-component. Entries are scheduled on their own, so one report could carry a passing entry without its failing sibling and resolve the shared outage. Jobs that need different settings, for example a different `artifact_path` or threshold, need different `check_id` values.
+- All jobs for the check share one `junit_monitor` entry, since a sub-component has only one. Jobs that need different settings, for example a different `artifact_path` or threshold, belong on a different sub-component.
 - Grouping is by the monitored check, not by cloud account or lease prefix. Reasons from other monitor types, such as a Prometheus capacity query, keep their own `Type` and `Check` and stay separate outages.
 - Monitors without `check_id` keep today's per-job reasons.
 - If any job in the monitor cannot be read, the probe returns an error, as it does without `check_id`. An unreadable job is never reported as recovery. See [Errored probes and partial reports](#errored-probes-and-partial-reports).

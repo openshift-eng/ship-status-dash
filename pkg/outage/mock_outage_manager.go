@@ -20,6 +20,7 @@ type MockOutageManager struct {
 	}
 	UpdatedOutages []*types.Outage
 	AddedLinks     []*types.OutageLink
+	DeletedLinkIDs []uint
 
 	// Mock functions
 	CreateOutageFn                          func(*types.Outage, []types.Reason, string) error
@@ -233,6 +234,7 @@ func (m *MockOutageManager) UpdateOutageLink(outageID, linkID uint, url string, 
 }
 
 func (m *MockOutageManager) DeleteOutageLink(outageID, linkID uint, user string) error {
+	m.DeletedLinkIDs = append(m.DeletedLinkIDs, linkID)
 	return nil
 }
 

@@ -222,12 +222,9 @@ func (p *JUnitProber) checkBuildStaleness(ctx context.Context, job, buildID stri
 				ComponentSlug:    p.componentSlug,
 				SubComponentSlug: p.subComponentSlug,
 				Status:           p.severity.ToStatus(),
-				Reasons: []types.Reason{{
-					Type:    types.CheckTypeJUnit,
-					Check:   job,
-					Results: fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge),
-					Links:   p.evidenceLinks(job, buildID),
-				}},
+				Reasons: []types.Reason{
+					p.jobReason(job, fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge), p.evidenceLinks(job, buildID)),
+				},
 			},
 		}, nil
 	}
@@ -259,21 +256,16 @@ func (p *JUnitProber) evidenceLinks(job, buildID string) []types.ReportedLink {
 	return []types.ReportedLink{{URL: p.spyglassViewURL(job, buildID), LinkType: types.LinkTypeOther}}
 }
 
-// reportUnderCheckID moves job reasons onto the configured check ID. Each job was already scored
-// on its own threshold, so only failing jobs contribute evidence, and a passing job cannot mask or
-// clear another job's failure.
-func (p *JUnitProber) reportUnderCheckID(result ProbeResult) ProbeResult {
-	if p.settings.CheckID == "" || result.Error != nil || len(result.Reasons) == 0 {
-		return result
-	}
-	reasons := make([]types.Reason, 0, len(result.Reasons))
-	for _, reason := range result.Reasons {
-		reason.Results = fmt.Sprintf("%s: %s", reason.Check, reason.Results)
+// jobReason builds the reason for one failing job. Reason.Check is the outage identity: the
+// configured check ID, or the job name without one. With a check ID the job name is named in
+// Results, since several jobs can share that outage.
+func (p *JUnitProber) jobReason(job, results string, links []types.ReportedLink) types.Reason {
+	reason := types.Reason{Type: types.CheckTypeJUnit, Check: job, Results: results, Links: links}
+	if p.settings.CheckID != "" {
 		reason.Check = p.settings.CheckID
-		reasons = append(reasons, reason)
+		reason.Results = fmt.Sprintf("%s: %s", job, results)
 	}
-	result.Reasons = types.MergeReasonsByIdentity(reasons)
-	return result
+	return reason
 }
 
 func (p *JUnitProber) lastSuccessScanLimit() int {
@@ -406,10 +398,10 @@ func (p *JUnitProber) Probe(ctx context.Context, results chan<- ProbeResult) {
 	switch p.settings.GroupBy {
 	case types.JUnitGroupByJob:
 		if len(p.jobNames) == 1 {
-			results <- p.reportUnderCheckID(p.probeJob(ctx, p.jobNames[0]))
+			results <- p.probeJob(ctx, p.jobNames[0])
 			return
 		}
-		results <- p.reportUnderCheckID(p.probeJobs(ctx))
+		results <- p.probeJobs(ctx)
 	case types.JUnitGroupByLeaseResourcePrefix:
 		results <- p.probeByGroup(ctx)
 	default:
