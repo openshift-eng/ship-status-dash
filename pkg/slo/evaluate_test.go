@@ -611,6 +611,18 @@ func TestRejectedAwaitingAnalysis(t *testing.T) {
 		})
 	}
 
+	t.Run("awaiting rows outside a stream-specific window are retained and displayed", func(t *testing.T) {
+		short := settings
+		short.Streams = []payloadv1.Stream{{ReleaseController: "amd64", Name: "nightly", Window: "1h"}}
+		items := []types.SLOWorkspaceItem{recentRejected, staleRejected, olderAwaiting, staleAwaiting}
+		assert.ElementsMatch(t, []uint{staleRejected.ID}, payloadv1.PruneIDs(now, short, items))
+		var shown []uint
+		for _, item := range payloadv1.DisplayItems(short, items) {
+			shown = append(shown, item.ID)
+		}
+		assert.Equal(t, []uint{recentRejected.ID, olderAwaiting.ID, staleAwaiting.ID}, shown)
+	})
+
 	t.Run("awaiting rows do not count toward acceptance", func(t *testing.T) {
 		named := types.NamedSLO{Workspace: &types.SLOWorkspace{Kind: payloadv1.Kind}}
 		result := payloadv1.Evaluate(now, named, settings, []types.SLOWorkspaceItem{olderAwaiting})

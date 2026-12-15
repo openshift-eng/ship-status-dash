@@ -674,6 +674,7 @@ export const mockTRTAwaitingAnalysisTeamSLO: TeamSLO = {
         { release_controller: 'amd64', name: '5.2.0-0.nightly' },
         { release_controller: 'amd64', name: '5.2.0-0.ci' },
         { release_controller: 'amd64', name: '5.1.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.1.0-0.ci' },
       ],
     },
   },
@@ -688,6 +689,9 @@ export const mockTRTAwaitingAnalysisTeamSLO: TeamSLO = {
     awaitingAnalysisPayload(38, 'ci-awaiting-analysis', '5.2.0-0.ci', -120),
     inFlightPayload(39, 'superseded-in-flight', '5.1.0-0.nightly', -20),
     awaitingAnalysisPayload(40, 'newer-awaiting-analysis', '5.1.0-0.nightly', -10),
+    // Equal timestamps: the higher ID shows first, matching sortNewestFirst in prune.go.
+    completedPayload(41, 'tie-completed', '5.1.0-0.ci', -90, 'Rejected'),
+    awaitingAnalysisPayload(42, 'tie-awaiting-analysis', '5.1.0-0.ci', -90),
   ],
 }
 

@@ -102,6 +102,7 @@ Feature: Team SLO workspace
     Then the "5.2.0-0.nightly" stream shows payloads "nightly-in-flight, nightly-completed, nightly-awaiting-analysis, nightly-awaiting-stale" in order
     And the "5.2.0-0.ci" stream shows payloads "ci-finished-first, ci-awaiting-analysis" in order
     And the "5.1.0-0.nightly" stream shows payloads "newer-awaiting-analysis" in order
+    And the "5.1.0-0.ci" stream shows payloads "tie-awaiting-analysis, tie-completed" in order
     And the "nightly-in-flight" payload has a neutral Pending phase and a release controller link
     And the "nightly-awaiting-analysis" payload shows a Rejected analysis pending phase without an Edit button
     And the "ci-awaiting-analysis" payload shows a Rejected analysis pending phase without an Edit button

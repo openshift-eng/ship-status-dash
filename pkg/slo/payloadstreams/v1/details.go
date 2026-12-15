@@ -286,9 +286,10 @@ func ValidateDetails(details []byte) error {
 	return err
 }
 
-// ValidateItem checks details together with the row outcome. A completed row
-// may keep controller_verdict, but analysis_status is only for a Pending row
-// awaiting analysis, and a Pending row with a verdict must be awaiting analysis.
+// ValidateItem checks details together with the row outcome. analysis_status
+// is only for a Pending row awaiting analysis, and a Pending row with a verdict
+// must be awaiting analysis. A completed row may keep controller_verdict only
+// when its outcome agrees with it, so an Accepted row never carries a Rejected verdict.
 func ValidateItem(outcome string, details []byte) error {
 	doc, err := decodeAndValidate(details)
 	if err != nil {
@@ -297,8 +298,14 @@ func ValidateItem(outcome string, details []byte) error {
 	if doc.AnalysisStatus != "" && outcome != OutcomePending {
 		return fmt.Errorf("analysis_status requires outcome %s", OutcomePending)
 	}
-	if outcome == OutcomePending && doc.ControllerVerdict != "" && doc.AnalysisStatus == "" {
-		return fmt.Errorf("controller_verdict on a %s row requires analysis_status", OutcomePending)
+	if doc.ControllerVerdict != "" && doc.AnalysisStatus == "" {
+		switch outcome {
+		case OutcomeRejected:
+		case OutcomePending:
+			return fmt.Errorf("controller_verdict on a %s row requires analysis_status", OutcomePending)
+		default:
+			return fmt.Errorf("controller_verdict without analysis_status requires outcome %s", OutcomeRejected)
+		}
 	}
 	return nil
 }
