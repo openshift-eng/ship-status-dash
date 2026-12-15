@@ -2,6 +2,7 @@ package outage
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -161,9 +162,8 @@ func (r *SlackReporter) formatOutageMessage(outage *types.Outage, component *typ
 	parts = append(parts, "")
 	parts = append(parts, fmt.Sprintf("Severity: `%s`", outage.Severity))
 	if outage.Description != "" {
-		description := truncateString(outage.Description)
 		parts = append(parts, "Description:")
-		parts = append(parts, formatQuoteBlock(description))
+		parts = append(parts, formatQuoteBlock(slackOutageDescription(outage.Description)))
 	}
 	parts = append(parts, fmt.Sprintf("Started: `%s`", outage.StartTime.Format(time.RFC3339)))
 	parts = append(parts, fmt.Sprintf("Created by: `%s`", outage.CreatedBy))
@@ -223,9 +223,8 @@ func (r *SlackReporter) formatUpdateMessage(outage *types.Outage, oldOutage *typ
 	}
 
 	if oldOutage.Description != outage.Description {
-		description := truncateString(outage.Description)
 		changes = append(changes, "Description updated:")
-		changes = append(changes, formatQuoteBlock(description))
+		changes = append(changes, formatQuoteBlock(slackOutageDescription(outage.Description)))
 	}
 
 	if len(outage.TriageNotes) > len(oldOutage.TriageNotes) {
@@ -270,7 +269,38 @@ func (r *SlackReporter) formatUpdateMessage(outage *types.Outage, oldOutage *typ
 	return strings.Join(parts, "\n")
 }
 
-const maxTruncateLength = 240
+const (
+	maxTruncateLength              = 240
+	maxJUnitSlackDescriptionLength = 1000
+)
+
+var (
+	junitSlackLabel = regexp.MustCompile(`^\*\*(JUnit|Failure pattern|Recent runs|Failed runs|Last success):\*\*`)
+	junitSlackLink  = regexp.MustCompile(`\[((?:\\.|[^\\\]<>|])+)\]\(<(https://[^\s<>|]+)>\)`)
+)
+
+func slackOutageDescription(description string) string {
+	heading, body, _ := strings.Cut(description, "\n\n")
+	if !strings.HasPrefix(heading, "### ") || !strings.HasPrefix(body, "**JUnit:** ") {
+		return truncateString(description)
+	}
+
+	var preview strings.Builder
+	for line := range strings.SplitSeq(strings.TrimRight(description, "\n"), "\n") {
+		if title, ok := strings.CutPrefix(line, "### "); ok {
+			line = "*" + title + "*"
+		} else {
+			line = junitSlackLabel.ReplaceAllString(line, `*$1:*`)
+			line = junitSlackLink.ReplaceAllString(line, `<$2|$1>`)
+		}
+		if preview.Len()+len(line)+len("\n...") > maxJUnitSlackDescriptionLength {
+			return strings.TrimRight(preview.String(), "\n") + "\n..."
+		}
+		preview.WriteString(line)
+		preview.WriteByte('\n')
+	}
+	return strings.TrimSuffix(preview.String(), "\n")
+}
 
 func truncateString(s string) string {
 	if len(s) <= maxTruncateLength {

@@ -1,6 +1,10 @@
 package junit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
 
 func TestJUnitMarkdownText(t *testing.T) {
 	tests := []struct {
@@ -15,8 +19,8 @@ func TestJUnitMarkdownText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := junitMarkdownText.Replace(tt.input); got != tt.want {
-				t.Errorf("escaped text = %q, want %q", got, tt.want)
+			if diff := cmp.Diff(tt.want, junitMarkdownText.Replace(tt.input)); diff != "" {
+				t.Errorf("escaped text (-want +got):\n%s", diff)
 			}
 		})
 	}

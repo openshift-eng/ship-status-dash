@@ -11,6 +11,7 @@ import { OutageDetailsPage } from '../pages/OutageDetailsPage'
 const { Given, When, Then } = createBdd()
 
 Given('I open a repeated-failure outage reported by the JUnit monitor', async ({ page }) => {
+  // The Go JUnit test owns this fixture so the browser checks the producer's output.
   const description = readFileSync(
     resolve(
       __dirname,

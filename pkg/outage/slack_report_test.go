@@ -3,6 +3,8 @@ package outage
 import (
 	"database/sql"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,6 +293,42 @@ func TestSlackReporter_GetSlackReportingForSubComponent(t *testing.T) {
 				t.Errorf("getSlackReportingForSubComponent mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestSlackReporter_JUnitDescription(t *testing.T) {
+	fixture, err := os.ReadFile("../../cmd/component-monitor/junit/testdata/history-outage-description.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const job = "periodic-ci-openshift-hypershift-release-5.2-periodics-e2e-aws-ovn-conformance"
+	const prow = "https://prow.ci.openshift.org/view/gs/test-platform-results-public/logs/" + job
+	const want = "*" + job + "*\n\n" +
+		"*JUnit:* 2 of the last 2 run(s) share the same failure pattern (threshold 2).\n\n" +
+		"*Failure pattern:* failed: git-clone, quay-pull\n\n*Recent runs:*\n\n" +
+		"- <" + prow + "/200|build 200>: 2/4 tests failed: git-clone, quay-pull\n" +
+		"- <" + prow + "/199|build 199>: 2/4 tests failed: git-clone, quay-pull"
+
+	component := &types.Component{Slug: "boskos-hypershift", Name: "Boskos-Hypershift"}
+	cfgManager, err := config.NewManager("", func(string) (*types.DashboardConfig, error) {
+		return &types.DashboardConfig{Components: []*types.Component{component}}, nil
+	}, logrus.New(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter := NewSlackReporter(nil, nil, cfgManager, "https://ship-status.ci.openshift.org/", "", nil)
+	outage := &types.Outage{ComponentName: component.Slug, SubComponentName: "aws", Description: string(fixture)}
+
+	if message := reporter.formatOutageMessage(outage, component); !strings.Contains(message, "\nDescription:\n"+formatQuoteBlock(want)+"\nStarted:") {
+		t.Errorf("new message is missing the converted description:\n%s", message)
+	}
+	if message := reporter.formatUpdateMessage(outage, &types.Outage{}); !strings.Contains(message, "\nDescription updated:\n"+formatQuoteBlock(want)+"\n\n") {
+		t.Errorf("update message is missing the converted description:\n%s", message)
+	}
+
+	longHistory := string(fixture) + "- [build 198](<" + prow + "/" + strings.Repeat("1", maxJUnitSlackDescriptionLength) + ">): 2/4 tests failed\n"
+	if diff := cmp.Diff(want+"\n...", slackOutageDescription(longHistory)); diff != "" {
+		t.Errorf("truncated description (-want +got):\n%s", diff)
 	}
 }
 

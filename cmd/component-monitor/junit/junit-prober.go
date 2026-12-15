@@ -262,7 +262,7 @@ func (p *JUnitProber) jobReason(job, results string, links []types.ReportedLink)
 	reason := types.Reason{
 		Type:    types.CheckTypeJUnit,
 		Check:   job,
-		Results: fmt.Sprintf("### %s\n\n**JUnit:** %s", junitMarkdownText.Replace(job), results),
+		Results: junitDescription(job, results),
 		Links:   links,
 	}
 	if p.settings.CheckID != "" {

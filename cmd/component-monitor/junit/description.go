@@ -12,6 +12,10 @@ var junitMarkdownText = strings.NewReplacer(
 	"&", "&amp;", "<", "&lt;", ">", "&gt;",
 )
 
+func junitDescription(heading, summary string) string {
+	return fmt.Sprintf("### %s\n\n**JUnit:** %s", junitMarkdownText.Replace(heading), summary)
+}
+
 func (p *JUnitProber) buildLink(job, buildID, label string) string {
 	return fmt.Sprintf("[%s](<%s>)", junitMarkdownText.Replace(label), p.spyglassViewURL(job, buildID))
 }

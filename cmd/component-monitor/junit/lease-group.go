@@ -174,7 +174,7 @@ func (p *JUnitProber) leaseFailureReason(check string, runs []junitRunEval, summ
 	return types.Reason{
 		Type:    types.CheckTypeJUnit,
 		Check:   check,
-		Results: fmt.Sprintf("### Cloud account: %s\n\n**JUnit:** %s\n\n**Failed runs:**\n\n%s", junitMarkdownText.Replace(check), summary, strings.Join(summaries, "\n")),
+		Results: junitDescription("Cloud account: "+check, summary) + "\n\n**Failed runs:**\n\n" + strings.Join(summaries, "\n"),
 	}
 }
 

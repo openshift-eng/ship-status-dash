@@ -1773,18 +1773,16 @@ func TestJUnitProber_CheckID(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		jobs       []string
-		checkID    string
-		settings   JUnitProberSettings
-		maxAge     time.Duration
-		responses  map[string]mockHTTPResponse
-		wantError  bool
-		wantStatus types.Status
-		wantChecks []string
-		// wantResults are substrings expected in the single reason, in order.
-		wantResults []string
-		absent      []string
+		name        string
+		jobs        []string
+		checkID     string
+		settings    JUnitProberSettings
+		maxAge      time.Duration
+		responses   map[string]mockHTTPResponse
+		wantError   bool
+		wantStatus  types.Status
+		wantChecks  []string
+		wantResults string
 		wantLinks   []types.ReportedLink
 	}{
 		{
@@ -1803,10 +1801,8 @@ func TestJUnitProber_CheckID(t *testing.T) {
 			responses:  mergeResponses(finishedJUnitResponses(bucket, job51, "11", failingXML), finishedJUnitResponses(bucket, job52, "22", failingXML)),
 			wantStatus: types.StatusDegraded,
 			wantChecks: []string{checkID},
-			wantResults: []string{
-				fmt.Sprintf("### %s\n\n**JUnit:** [build 22](<%s>): 2/4 tests failed: git-clone, quay-pull", job52, prowSpyglassViewURL(bucket, job52, "22")),
-				fmt.Sprintf("\n\n### %s\n\n**JUnit:** [build 11](<%s>): 2/4 tests failed: git-clone, quay-pull", job51, prowSpyglassViewURL(bucket, job51, "11")),
-			},
+			wantResults: fmt.Sprintf("### %s\n\n**JUnit:** [build 22](<%s>): 2/4 tests failed: git-clone, quay-pull\n\n### %s\n\n**JUnit:** [build 11](<%s>): 2/4 tests failed: git-clone, quay-pull",
+				job52, prowSpyglassViewURL(bucket, job52, "22"), job51, prowSpyglassViewURL(bucket, job51, "11")),
 			wantLinks: []types.ReportedLink{link(job52, "22"), link(job51, "11")},
 		},
 		{
@@ -1817,8 +1813,7 @@ func TestJUnitProber_CheckID(t *testing.T) {
 			responses:   mergeResponses(finishedJUnitResponses(bucket, job51, "11", okXML), finishedJUnitResponses(bucket, job52, "22", failingXML)),
 			wantStatus:  types.StatusDegraded,
 			wantChecks:  []string{checkID},
-			wantResults: []string{"### " + job52, "): 2/4 tests failed"},
-			absent:      []string{job51},
+			wantResults: fmt.Sprintf("### %s\n\n**JUnit:** [build 22](<%s>): 2/4 tests failed: git-clone, quay-pull", job52, prowSpyglassViewURL(bucket, job52, "22")),
 			wantLinks:   []types.ReportedLink{link(job52, "22")},
 		},
 		{
@@ -1837,7 +1832,7 @@ func TestJUnitProber_CheckID(t *testing.T) {
 			responses:   finishedJUnitResponses(bucket, job51, "11", zeroXML),
 			wantStatus:  types.StatusDegraded,
 			wantChecks:  []string{checkID},
-			wantResults: []string{"### " + job51, "): zero tests found"},
+			wantResults: fmt.Sprintf("### %s\n\n**JUnit:** [build 11](<%s>): zero tests found", job51, prowSpyglassViewURL(bucket, job51, "11")),
 			wantLinks:   []types.ReportedLink{link(job51, "11")},
 		},
 		{
@@ -1849,11 +1844,13 @@ func TestJUnitProber_CheckID(t *testing.T) {
 				historyJUnitResponses(bucket, job51, [][2]string{{"13", okXML}, {"12", failingXML}, {"11", failingXML}}),
 				historyJUnitResponses(bucket, job52, [][2]string{{"23", okXML}, {"22", okXML}, {"21", failingXML}}),
 			),
-			wantStatus:  types.StatusDegraded,
-			wantChecks:  []string{checkID},
-			wantResults: []string{"### " + job51 + "\n\n**JUnit:** 2 of the last 3 run(s) share the same failure pattern"},
-			absent:      []string{job52},
-			wantLinks:   []types.ReportedLink{link(job51, "12")},
+			wantStatus: types.StatusDegraded,
+			wantChecks: []string{checkID},
+			wantResults: fmt.Sprintf("### %s\n\n**JUnit:** 2 of the last 3 run(s) share the same failure pattern (threshold 2).\n\n"+
+				"**Failure pattern:** failed: git-clone, quay-pull\n\n**Recent runs:**\n\n"+
+				"- [build 13](<%s>): all 4 tests passed\n- [build 12](<%s>): 2/4 tests failed: git-clone, quay-pull\n- [build 11](<%s>): 2/4 tests failed: git-clone, quay-pull",
+				job51, prowSpyglassViewURL(bucket, job51, "13"), prowSpyglassViewURL(bucket, job51, "12"), prowSpyglassViewURL(bucket, job51, "11")),
+			wantLinks: []types.ReportedLink{link(job51, "12")},
 		},
 		{
 			name:     "failures below each job's threshold are not pooled across jobs",
@@ -1879,11 +1876,11 @@ func TestJUnitProber_CheckID(t *testing.T) {
 				r[gcsProwObjectURL(bucket, job52, "22", prowObjectStarted)] = mockHTTPResponse{body: recentStarted()}
 				return r
 			}(),
-			wantStatus:  types.StatusDegraded,
-			wantChecks:  []string{checkID},
-			wantResults: []string{"### " + job51 + "\n\n**JUnit:** latest [build 11]", ") started"},
-			absent:      []string{job52},
-			wantLinks:   []types.ReportedLink{link(job51, "11")},
+			wantStatus: types.StatusDegraded,
+			wantChecks: []string{checkID},
+			wantResults: fmt.Sprintf("### %s\n\n**JUnit:** latest [build 11](<%s>) started 3h0m0s ago (max age 1h0m0s).\n\n**Last success:** no recent successful run found",
+				job51, prowSpyglassViewURL(bucket, job51, "11")),
+			wantLinks: []types.ReportedLink{link(job51, "11")},
 		},
 		{
 			name:      "an unreadable job still returns an error",
@@ -1950,19 +1947,8 @@ func TestJUnitProber_CheckID(t *testing.T) {
 			if len(res.Reasons) == 0 {
 				return
 			}
-			results := res.Reasons[0].Results
-			pos := 0
-			for _, want := range tt.wantResults {
-				idx := strings.Index(results[pos:], want)
-				if idx < 0 {
-					t.Fatalf("results %q missing %q (in order)", results, want)
-				}
-				pos += idx + len(want)
-			}
-			for _, absent := range tt.absent {
-				if strings.Contains(results, absent) {
-					t.Fatalf("results %q unexpectedly contain %q", results, absent)
-				}
+			if diff := cmp.Diff(tt.wantResults, res.Reasons[0].Results); diff != "" {
+				t.Fatalf("results (-want +got):\n%s", diff)
 			}
 			if diff := cmp.Diff(tt.wantLinks, res.Reasons[0].Links); diff != "" {
 				t.Fatalf("links (-want +got):\n%s", diff)
