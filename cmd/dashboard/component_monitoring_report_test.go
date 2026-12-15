@@ -1515,15 +1515,54 @@ func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *te
 		assert.Empty(t, manager.AddedLinks)
 	})
 
-	t.Run("append failure is returned without resolving the outage", func(t *testing.T) {
+	t.Run("append failure does not resolve the outage", func(t *testing.T) {
 		appendErr := errors.New("could not save reason")
 		manager.AppendEvidenceToActiveOutageFn = func(uint, []types.Reason, []types.OutageLink, string) error { return appendErr }
 		newReason := types.Reason{Type: types.CheckTypeSystemd, Check: "monitor.service"}
 		status := singleStatusReport(types.StatusDown, newReason).Statuses[0]
-		err := processor.processSingleOutage(status, monitor, sub, firstReported.Add(3*time.Minute), logger)
-		require.ErrorIs(t, err, appendErr)
+		require.NoError(t, processor.processSingleOutage(status, monitor, sub, firstReported.Add(3*time.Minute), logger))
 		assert.Empty(t, manager.UpdatedOutages)
 	})
+}
+
+func TestComponentMonitorReportProcessor_Process_ContinuesAfterAppendEvidenceError(t *testing.T) {
+	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	report := singleStatusReport(types.StatusDown, reason)
+	firstStatus := report.Statuses[0]
+	secondStatus := firstStatus
+	secondStatus.SubComponentSlug = "second-subcomponent"
+	report.Statuses = append(report.Statuses, secondStatus)
+
+	cfg := repositories.TestConfig(true, false)
+	component := cfg.Components[0]
+	secondSubComponent := component.Subcomponents[0]
+	secondSubComponent.Slug = secondStatus.SubComponentSlug
+	component.Subcomponents = append(component.Subcomponents, secondSubComponent)
+
+	active := serviceHealthOutage(7)
+	manager := &outage.MockOutageManager{
+		GetActiveOutagesCreatedByFn: func(_, subComponentSlug, _ string) ([]types.Outage, error) {
+			if subComponentSlug == firstStatus.SubComponentSlug {
+				return []types.Outage{active}, nil
+			}
+			return nil, nil
+		},
+		AppendEvidenceToActiveOutageFn: func(outageID uint, _ []types.Reason, _ []types.OutageLink, _ string) error {
+			assert.Equal(t, active.ID, outageID)
+			return errors.New("database unavailable")
+		},
+	}
+	var logs bytes.Buffer
+	logger := logrus.New()
+	logger.SetOutput(&logs)
+	pingRepo := &repositories.MockComponentPingRepository{}
+	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logger)
+
+	require.NoError(t, processor.Process(report))
+	assert.Contains(t, logs.String(), "Failed to append evidence to active outage")
+	require.Len(t, pingRepo.UpsertedPings, 2)
+	require.Len(t, manager.CreatedOutages, 1)
+	assert.Equal(t, secondStatus.SubComponentSlug, manager.CreatedOutages[0].Outage.SubComponentName)
 }
 
 func TestComponentMonitorReportProcessor_ProcessSingleOutage_ConcurrentlyResolved(t *testing.T) {

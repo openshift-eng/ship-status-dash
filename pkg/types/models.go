@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/pkg/utils"
 )
@@ -299,15 +300,15 @@ func NewReasons(existing, incoming []Reason) []Reason {
 		checkType CheckType
 		check     string
 	}
-	seen := make(map[identity]struct{}, len(existing)+len(incoming))
+	seen := sets.New[identity]()
 	for _, reason := range existing {
-		seen[identity{reason.Type, reason.Check}] = struct{}{}
+		seen.Insert(identity{reason.Type, reason.Check})
 	}
 	var added []Reason
 	for _, reason := range incoming {
 		key := identity{reason.Type, reason.Check}
-		if _, found := seen[key]; !found {
-			seen[key] = struct{}{}
+		if !seen.Has(key) {
+			seen.Insert(key)
 			added = append(added, reason)
 		}
 	}

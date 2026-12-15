@@ -3,7 +3,7 @@ package types
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestNewReasons(t *testing.T) {
@@ -41,7 +41,9 @@ func TestNewReasons(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, NewReasons(tt.existing, tt.incoming))
+			if diff := cmp.Diff(tt.want, NewReasons(tt.existing, tt.incoming)); diff != "" {
+				t.Errorf("NewReasons() mismatch (-want +got):\n%s", diff)
+			}
 		})
 	}
 }

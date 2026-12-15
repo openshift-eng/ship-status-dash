@@ -156,6 +156,7 @@ func monitorOutageDescription(results string) string {
 }
 
 // processSingleOutage keeps at most one active outage created by this monitor for the sub-component.
+// It assumes one in-flight report per sub-component (one monitor, one request at a time).
 func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) error {
 	activeOutages, err := p.activeMonitorOutages(status.ComponentSlug, status.SubComponentSlug, monitorName, logger)
 	if err != nil {
@@ -196,9 +197,13 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 	}
 
 	if len(activeOutages) > 0 {
-		err := p.appendMonitorEvidence(&activeOutages[0], reasons, monitorName, logger)
+		active := &activeOutages[0]
+		err := p.appendMonitorEvidence(active, reasons, monitorName, logger)
 		if !errors.Is(err, repositories.ErrOutageNotActive) {
-			return err
+			if err != nil {
+				logger.WithFields(logrus.Fields{"outage_id": active.ID, "error": err}).Error("Failed to append evidence to active outage")
+			}
+			return nil
 		}
 	}
 
