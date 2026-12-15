@@ -575,7 +575,7 @@ func TestPutSLOItemJSON(t *testing.T) {
 	assert.Equal(t, []types.SLOWorkspaceItem{item}, repo.Items)
 }
 
-func TestPutSLOItemJSONRejectsVerdictOnCompletedRow(t *testing.T) {
+func TestPutSLOItemJSONRejectsAnalysisStatusOnCompletedRow(t *testing.T) {
 	repo := &repositories.MockSLOWorkspaceRepository{}
 	h := newTestHandlersWithSLO(t, sloHandlerConfig(), &outage.MockOutageManager{}, nil, repo)
 
@@ -597,7 +597,7 @@ func TestPutSLOItemJSONRejectsVerdictOnCompletedRow(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 	var got map[string]string
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
-	assert.Contains(t, got["error"], "require outcome Pending")
+	assert.Contains(t, got["error"], "analysis_status requires outcome Pending")
 	assert.Empty(t, repo.Items)
 }
 

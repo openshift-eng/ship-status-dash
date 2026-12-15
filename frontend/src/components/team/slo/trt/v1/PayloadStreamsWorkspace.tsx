@@ -31,8 +31,10 @@ const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
 const PAYLOAD_STACK_BREAKPOINT = 800
 
-const ANALYSIS_PENDING = 'Pending'
-const AWAITING_ANALYSIS_LABEL = `${OUTCOME_REJECTED} · analysis pending`
+type AnalysisStatus = 'Pending'
+
+const ANALYSIS_PENDING: AnalysisStatus = 'Pending'
+const AWAITING_ANALYSIS_LABEL: 'Rejected · analysis pending' = `${OUTCOME_REJECTED} · analysis pending`
 
 const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
 
@@ -47,25 +49,31 @@ const awaitingAnalysis = (item: SLOItem) =>
   item.details.controller_verdict === OUTCOME_REJECTED &&
   item.details.analysis_status === ANALYSIS_PENDING
 
-// Mirrors DisplayItems in pkg/slo/payloadstreams/v1/prune.go. Rows awaiting
-// analysis already have a verdict: they always show, never take a completed
-// slot, and hide an older in-flight row.
-const streamPayloads = (rows: SLOItem[], stream: string, recent: number) => {
-  const streamRows = rows.filter((item) => item.group_key === stream)
-  const completed = streamRows.filter((item) => item.outcome !== OUTCOME_PENDING).sort(newestFirst)
-  const awaiting = streamRows.filter(awaitingAnalysis).sort(newestFirstByID)
+// Mirrors DisplayItems in pkg/slo/payloadstreams/v1/prune.go, including its
+// tie-break on ID for equal timestamps. Rows awaiting analysis already have a
+// verdict: they always show, never take a completed slot, and hide an older
+// in-flight row.
+const streamPayloads = (
+  items: SLOItem[],
+  stream: string,
+  recent: number,
+): { rows: SLOItem[]; newestCompleted?: SLOItem } => {
+  const streamRows = items.filter((item) => item.group_key === stream)
+  const completed = streamRows
+    .filter((item) => item.outcome !== OUTCOME_PENDING)
+    .sort(newestFirstByID)
+    .slice(0, recent)
+  const awaiting = streamRows.filter(awaitingAnalysis)
+  const verdicts = [...completed, ...awaiting].sort(newestFirstByID)
   const inFlight = streamRows
     .filter((item) => item.outcome === OUTCOME_PENDING && !awaitingAnalysis(item))
     .sort(newestFirstByID)[0]
-  const newestVerdictAt = Math.max(
-    ...[completed[0], awaiting[0]].filter((item) => item !== undefined).map(occurredAt),
-  )
-  const inFlightIsNewer = inFlight && occurredAt(inFlight) > newestVerdictAt
-  const recentCompleted = completed.slice(0, recent)
+  const showInFlight =
+    inFlight !== undefined &&
+    (verdicts.length === 0 || occurredAt(inFlight) > occurredAt(verdicts[0]))
   return {
-    pending: inFlightIsNewer ? inFlight : undefined,
-    completed: recentCompleted,
-    verdicts: [...recentCompleted, ...awaiting].sort(newestFirst),
+    rows: showInFlight ? [inFlight, ...verdicts] : verdicts,
+    newestCompleted: completed[0],
   }
 }
 
@@ -862,18 +870,17 @@ const PayloadStreamsWorkspace = ({
           )}
           {groupStreams.map((stream) => {
             const streamEval = streamEvals.find((item) => item.key === stream.name)
-            const { pending, completed, verdicts } = streamPayloads(
+            const { rows, newestCompleted } = streamPayloads(
               items,
               stream.name,
               settings.recent_payloads,
             )
-            const rows = pending ? [pending, ...verdicts] : verdicts
             return (
               <StreamWell
                 key={stream.name}
                 id={streamDomId(stream.name)}
                 elevation={0}
-                status={payloadTintStatus(completed[0]?.outcome)}
+                status={payloadTintStatus(newestCompleted?.outcome)}
               >
                 <StreamHead>
                   <Typography fontWeight={600}>{stream.name}</Typography>

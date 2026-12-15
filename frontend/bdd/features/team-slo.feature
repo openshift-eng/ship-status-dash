@@ -82,7 +82,7 @@ Feature: Team SLO workspace
   Scenario: Pending payloads appear above completed history without analysis or a health verdict
     Given I am logged in as a TRT SLO owner
     When I open the TRT team SLO page with pending payloads
-    Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-rejected, nightly-states" in order
+    Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-states, nightly-rejected" in order
     And the "5.1.0-0.ci" stream shows payloads "ci-pending" in order
     And the "5.0.0-0.nightly" stream shows payloads "previous-nightly-completed" in order
     And the "5.0.0-0.ci" stream shows payloads "previous-ci-completed" in order

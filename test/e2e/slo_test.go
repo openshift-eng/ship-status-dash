@@ -399,7 +399,7 @@ func testTRTPayloadStreamsRejectedAwaitingAnalysis(client *TestHTTPClient) func(
 		now := time.Now().UTC()
 		plain := json.RawMessage(`{"payload_url":"https://example.com/payload","jobs":[]}`)
 		awaiting := json.RawMessage(`{"payload_url":"https://example.com/payload","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`)
-		const newer, older = "e2e-newer-in-flight", "e2e-older-awaiting"
+		const newer, older string = "e2e-newer-in-flight", "e2e-older-awaiting"
 		putSLOItemChai(t, client, mustSLOItemBody(t, newer, trtStreamNightly, payloadv1.OutcomePending, now.Add(-time.Hour), "", plain))
 		published := putSLOItemChai(t, client, mustSLOItemBody(t, older, trtStreamNightly, payloadv1.OutcomePending, now.Add(-7*time.Hour), "", awaiting))
 		doc := payloadDoc(t, published.Details)
@@ -420,14 +420,18 @@ func testTRTPayloadStreamsRejectedAwaitingAnalysis(client *TestHTTPClient) func(
 		assert.Equal(t, payloadv1.OutcomePending, stored.Outcome)
 		assert.Equal(t, 1, streamByKey(t, view.Evaluations[0], trtStreamNightly).Accepted)
 
-		// Analysis finishes: the same key is replaced in place with the completed outcome.
-		putSLOItemChai(t, client, mustSLOItemBody(t, older, trtStreamNightly, payloadv1.OutcomeRejected, now.Add(-7*time.Hour), "", plain))
+		// Analysis finishes: the same key is replaced in place with the completed
+		// outcome. The controller verdict may stay; analysis_status is dropped.
+		completed := json.RawMessage(`{"payload_url":"https://example.com/payload","controller_verdict":"Rejected","jobs":[]}`)
+		putSLOItemChai(t, client, mustSLOItemBody(t, older, trtStreamNightly, payloadv1.OutcomeRejected, now.Add(-7*time.Hour), "", completed))
 		view = getTeamSLO(t, client)
 		stored = itemByKey(t, view.Items, older)
 		require.NotNil(t, stored)
 		assert.Equal(t, published.ID, stored.ID)
 		assert.Equal(t, payloadv1.OutcomeRejected, stored.Outcome)
-		assert.Empty(t, payloadDoc(t, stored.Details).ControllerVerdict)
+		storedDoc := payloadDoc(t, stored.Details)
+		assert.Equal(t, payloadv1.OutcomeRejected, storedDoc.ControllerVerdict)
+		assert.Empty(t, storedDoc.AnalysisStatus)
 		assert.Equal(t, 1, streamByKey(t, view.Evaluations[0], trtStreamNightly).Accepted)
 	}
 }

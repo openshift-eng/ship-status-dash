@@ -5,7 +5,6 @@
   "additionalProperties": false,
   "required": ["payload_url", "jobs"],
   "dependentRequired": {
-    "controller_verdict": ["analysis_status"],
     "analysis_status": ["controller_verdict"]
   },
   "properties": {
