@@ -166,5 +166,6 @@ Outage responses that include `reasons` list them oldest first. Each reason's `C
 
 - **POST** `/api/component-monitor/report` - Submit component monitor status report
   - **Public:** No (requires service account authentication)
-  - In single-outage mode, an unhealthy report appends previously unseen `(type, check)` reasons to the active outage without resolving it. If the outage is resolved before the append, the report does not add reasons to it. Repeated identities keep their original results and `CreatedAt`. `outage_per_reason` mode is unchanged.
+  - Every `reasons[]` entry requires a `type` (`prometheus`, `http`, `systemd`, `junit`, or `jira`) and a non-blank `check`. Invalid reason identities reject the entire report with HTTP 400 before any status is processed.
+  - In single-outage mode, an unhealthy report appends previously unseen `(type, check)` reasons to the active outage without resolving it. If the outage is resolved before the append acquires the row lock, the report does not add reasons or links to it. Repeated identities keep their original results and `CreatedAt`, but can still contribute new links while the outage is active. `outage_per_reason` mode still tracks reasons separately.
   - Each `reasons[]` entry may include `links`, an array of `{url, link_type}`. Valid `link_type` values are `incident_channel_thread`, `rca`, `jira`, and `other` (default if omitted). When an outage is created, reopened, or updated from the report, new URLs become outage links. They are not stored on the reason row.

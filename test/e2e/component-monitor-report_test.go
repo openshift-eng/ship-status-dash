@@ -188,6 +188,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			require.False(t, originalReason.CreatedAt.IsZero())
 
 			newReason := types.Reason{Type: types.CheckTypePrometheus, Check: "hook_queue_depth > 100", Results: "Queue is backed up"}
+			newReason.Links = []types.ReportedLink{{URL: "https://example.com/hook-incident"}}
 			changed := types.Reason{Type: originalReason.Type, Check: originalReason.Check, Results: "Still unhealthy"}
 			start := make(chan struct{})
 			var reports sync.WaitGroup
@@ -223,6 +224,8 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			assert.Equal(t, originalReason, updated.Reasons[0])
 			assert.Equal(t, newReason.Check, updated.Reasons[1].Check)
 			assert.True(t, updated.Reasons[1].CreatedAt.After(originalReason.CreatedAt))
+			require.Len(t, updated.Links, 1)
+			assert.Equal(t, newReason.Links[0].URL, updated.Links[0].URL)
 
 			auditLogsURL := fmt.Sprintf("/api/components/prow/hook/outages/%d/audit-logs", updated.ID)
 			response, err := client.Get(auditLogsURL, false)

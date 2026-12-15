@@ -358,18 +358,17 @@ func TestOutageManager_UpdateOutage(t *testing.T) {
 	}
 }
 
-func TestOutageManager_AppendReasons(t *testing.T) {
-	db := setupTestDB(t)
-	manager := &DBOutageManager{db: db}
+func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
+	const monitor = "test-monitor"
 	start := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
-	active := types.Outage{
+	incident := types.Outage{
 		ComponentName:    "component",
 		SubComponentName: "sub-component",
 		Severity:         types.SeverityDown,
 		Description:      "Monitor detected outage",
 		StartTime:        start,
 		DiscoveredFrom:   "component-monitor",
-		CreatedBy:        "test-monitor",
+		CreatedBy:        monitor,
 	}
 	first := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
 	first.CreatedAt = start
@@ -380,48 +379,72 @@ func TestOutageManager_AppendReasons(t *testing.T) {
 	changed := first
 	changed.Results = "unavailable"
 	changed.CreatedAt = late.CreatedAt
+	link := types.OutageLink{URL: "https://example.com/incident", LinkType: types.LinkTypeOther}
+	end := sql.NullTime{Time: start.Add(3 * time.Minute), Valid: true}
 
-	const monitor = "test-monitor"
-	require.NoError(t, manager.CreateOutage(&active, []types.Reason{first}, monitor, ""))
-	require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{late, changed, early, late}, monitor))
-	require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{changed, early}, monitor))
-
-	got, err := manager.GetOutageByID(active.ComponentName, active.SubComponentName, active.ID)
-	require.NoError(t, err)
-	assert.False(t, got.EndTime.Valid)
-	assert.Equal(t, active.Description, got.Description)
-	wantReasons := []types.Reason{first, early, late}
-	for index := range wantReasons {
-		wantReasons[index].OutageID = active.ID
+	tests := []struct {
+		name        string
+		end         sql.NullTime
+		reasons     []types.Reason
+		wantReasons []types.Reason
+		wantLinks   int
+		wantLogs    int
+	}{
+		{"active outage appends distinct reasons and links", sql.NullTime{}, []types.Reason{late, changed, early, late}, []types.Reason{first, early, late}, 1, 2},
+		{"active outage accepts a link without a new reason", sql.NullTime{}, []types.Reason{changed}, []types.Reason{first}, 1, 2},
+		{"resolved outage ignores stale reasons and links", end, []types.Reason{late}, []types.Reason{first}, 0, 1},
+		{"resolved outage ignores a stale link-only append", end, nil, []types.Reason{first}, 0, 1},
 	}
-	assert.Empty(t, cmp.Diff(wantReasons, got.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "stored reasons mismatch (-want +got)")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := &DBOutageManager{db: setupTestDB(t)}
+			initial := incident
+			initial.EndTime = tt.end
+			require.NoError(t, manager.CreateOutage(&initial, []types.Reason{first}, monitor, ""))
+			links := []types.OutageLink{link, link}
+			require.NoError(t, manager.AppendEvidenceToActiveOutage(initial.ID, tt.reasons, links, monitor))
+			require.NoError(t, manager.AppendEvidenceToActiveOutage(initial.ID, tt.reasons, links, monitor))
 
-	logs, err := manager.GetOutageAuditLogs(active.ID)
-	require.NoError(t, err)
-	require.Len(t, logs, 2)
-	assert.Equal(t, string(types.Update), logs[0].Operation)
-	assert.Equal(t, monitor, logs[0].User)
-	var before, after types.Outage
-	require.NoError(t, json.Unmarshal(logs[0].Old, &before))
-	require.NoError(t, json.Unmarshal(logs[0].New, &after))
-	require.Len(t, before.Reasons, 1)
-	assert.Equal(t, first.Check, before.Reasons[0].Check)
-	assert.Empty(t, cmp.Diff(got.Reasons, after.Reasons, testhelper.ReasonCompareOptions()))
+			got, err := manager.GetOutageByID(initial.ComponentName, initial.SubComponentName, initial.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.end, got.EndTime)
+			assert.Equal(t, initial.Description, got.Description)
+			for index := range tt.wantReasons {
+				tt.wantReasons[index].OutageID = initial.ID
+			}
+			assert.Empty(t, cmp.Diff(tt.wantReasons, got.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "stored reasons mismatch (-want +got)")
+			require.Len(t, got.Links, tt.wantLinks)
 
-	t.Run("resolved outage ignores stale append", func(t *testing.T) {
-		end := sql.NullTime{Time: start.Add(3 * time.Minute), Valid: true}
-		got.EndTime = end
-		require.NoError(t, manager.UpdateOutage(got, monitor))
-		newReason := types.Reason{Type: types.CheckTypeSystemd, Check: "monitor.service", Results: "inactive"}
-		require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{newReason}, monitor))
+			logs, err := manager.GetOutageAuditLogs(initial.ID)
+			require.NoError(t, err)
+			require.Len(t, logs, tt.wantLogs)
+			if tt.wantLinks == 0 {
+				return
+			}
+			assert.Equal(t, link.URL, got.Links[0].URL)
+			assert.Equal(t, string(types.Update), logs[0].Operation)
+			assert.Equal(t, monitor, logs[0].User)
+			var before, after types.Outage
+			require.NoError(t, json.Unmarshal(logs[0].Old, &before))
+			require.Len(t, before.Reasons, 1)
+			assert.Equal(t, first.Check, before.Reasons[0].Check)
+			assert.Empty(t, before.Links)
+			require.NoError(t, json.Unmarshal(logs[0].New, &after))
+			assert.Empty(t, cmp.Diff(got.Reasons, after.Reasons, testhelper.ReasonCompareOptions()))
+			require.Len(t, after.Links, 1)
+			assert.Equal(t, link.URL, after.Links[0].URL)
+		})
+	}
 
-		resolved, err := manager.GetOutageByID(active.ComponentName, active.SubComponentName, active.ID)
-		require.NoError(t, err)
-		assert.Equal(t, end, resolved.EndTime)
-		assert.Empty(t, cmp.Diff(wantReasons, resolved.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "resolved reasons mismatch (-want +got)")
-		logs, err := manager.GetOutageAuditLogs(active.ID)
-		require.NoError(t, err)
-		assert.Len(t, logs, 3, "a stale append should not add an audit entry")
+	t.Run("missing outage writes nothing", func(t *testing.T) {
+		db := setupTestDB(t)
+		manager := &DBOutageManager{db: db}
+		require.ErrorIs(t, manager.AppendEvidenceToActiveOutage(1, []types.Reason{first}, []types.OutageLink{link}, monitor), gorm.ErrRecordNotFound)
+		for _, model := range []any{&types.Reason{}, &types.OutageLink{}, &types.OutageAuditLog{}} {
+			var count int64
+			require.NoError(t, db.Model(model).Count(&count).Error)
+			assert.Zero(t, count, "unexpected rows in %T", model)
+		}
 	})
 }
 
@@ -939,6 +962,17 @@ func TestOutageManager_AddOutageLink(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Contains(t, msgs[1].Text, "Link added:")
 	assert.Contains(t, msgs[1].Text, "https://example.com/rca")
+
+	firstURL, secondURL := "https://example.com/first", "https://example.com/second"
+	require.NoError(t, tm.manager.AppendEvidenceToActiveOutage(outage.ID, nil, []types.OutageLink{
+		{URL: firstURL, LinkType: types.LinkTypeOther},
+		{URL: secondURL, LinkType: types.LinkTypeOther},
+	}, "test-monitor"))
+	msgs = tm.mockServer.PostedMessages()
+	require.Len(t, msgs, 3)
+	assert.Contains(t, msgs[2].Text, firstURL)
+	assert.Contains(t, msgs[2].Text, secondURL)
+	assert.NotContains(t, msgs[2].Text, link.URL)
 }
 
 func TestOutageManager_UpdateOutageLink(t *testing.T) {

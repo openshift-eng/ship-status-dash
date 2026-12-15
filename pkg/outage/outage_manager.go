@@ -37,7 +37,7 @@ type OutageManager interface {
 	GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error)
 	GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error)
 	FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error)
-	AppendReasons(outageID uint, reasons []types.Reason, user string) error
+	AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error
 	GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error)
 	GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error)
 	GetActiveSuspectedOutagesForComponent(componentSlug string) ([]types.Outage, error)
@@ -223,9 +223,17 @@ func (m *DBOutageManager) FindReopenableOutage(componentSlug, subComponentSlug, 
 	return outageRepo.FindReopenableOutage(componentSlug, subComponentSlug, createdBy, since, reasons)
 }
 
-func (m *DBOutageManager) AppendReasons(outageID uint, reasons []types.Reason, user string) error {
+func (m *DBOutageManager) AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error {
+	var oldOutage *types.Outage
+	if len(links) > 0 && m.slackReporter != nil {
+		oldOutage = m.loadOutage(outageID)
+	}
 	outageRepo := repositories.NewGORMOutageRepository(m.db)
-	return outageRepo.AppendReasons(outageID, reasons, user)
+	linksAdded, err := outageRepo.AppendEvidenceToActiveOutage(outageID, reasons, links, user)
+	if linksAdded {
+		m.reportChildUpdate(outageID, oldOutage)
+	}
+	return err
 }
 
 func (m *DBOutageManager) GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error) {

@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -79,6 +80,17 @@ func (p *ComponentMonitorReportProcessor) ValidateRequest(req *types.ComponentMo
 		// This component-monitor instance must be configured for the sub-component
 		if subComponent.Monitoring == nil || subComponent.Monitoring.ComponentMonitor != req.ComponentMonitor {
 			errors = append(errors, fmt.Errorf("improper component monitor source: %s for: %s/%s", req.ComponentMonitor, status.ComponentSlug, status.SubComponentSlug))
+		}
+
+		for index, reason := range status.Reasons {
+			switch reason.Type {
+			case types.CheckTypePrometheus, types.CheckTypeHTTP, types.CheckTypeSystemd, types.CheckTypeJUnit, types.CheckTypeJira:
+			default:
+				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: invalid type %q", status.ComponentSlug, status.SubComponentSlug, index, reason.Type))
+			}
+			if strings.TrimSpace(reason.Check) == "" {
+				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: check must not be blank", status.ComponentSlug, status.SubComponentSlug, index))
+			}
 		}
 	}
 
@@ -178,14 +190,7 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 	}
 
 	if len(activeOutages) > 0 {
-		active := &activeOutages[0]
-		if added := types.NewReasons(active.Reasons, reasons); len(added) > 0 {
-			if err := p.outageManager.AppendReasons(active.ID, added, monitorName); err != nil {
-				return fmt.Errorf("append reasons to active outage %d: %w", active.ID, err)
-			}
-		}
-		p.applyReportedLinks(active.ID, linksFromReasons(reasons), active.Links, monitorName, logger)
-		return nil
+		return p.appendMonitorEvidence(&activeOutages[0], reasons, monitorName, logger)
 	}
 
 	if len(reasons) == 0 {
@@ -351,12 +356,9 @@ func (p *ComponentMonitorReportProcessor) reopenOutage(o *types.Outage, severity
 		outageLogger.WithField("error", err).Error("Failed to reopen outage")
 		return
 	}
-	if added := types.NewReasons(o.Reasons, incoming); len(added) > 0 {
-		if err := p.outageManager.AppendReasons(o.ID, added, monitorName); err != nil {
-			outageLogger.WithField("error", err).Error("Failed to append new reasons to reopened outage")
-		}
+	if err := p.appendMonitorEvidence(o, incoming, monitorName, logger); err != nil {
+		outageLogger.WithField("error", err).Error("Failed to append evidence to reopened outage")
 	}
-	p.applyReportedLinks(o.ID, linksFromReasons(incoming), o.Links, monitorName, logger)
 	outageLogger.Info("Reopened recently-closed outage due to recurring probe failure")
 }
 
@@ -418,13 +420,26 @@ func linksFromReasons(reasons []types.Reason) []types.ReportedLink {
 	return links
 }
 
-func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, monitorName string, logger *logrus.Entry) {
+func (p *ComponentMonitorReportProcessor) appendMonitorEvidence(active *types.Outage, reasons []types.Reason, monitorName string, logger *logrus.Entry) error {
+	added := types.NewReasons(active.Reasons, reasons)
+	links := newReportedLinks(active.ID, linksFromReasons(reasons), active.Links, logger)
+	if len(added) == 0 && len(links) == 0 {
+		return nil
+	}
+	if err := p.outageManager.AppendEvidenceToActiveOutage(active.ID, added, links, monitorName); err != nil {
+		return fmt.Errorf("append evidence to active outage %d: %w", active.ID, err)
+	}
+	return nil
+}
+
+func newReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, logger *logrus.Entry) []types.OutageLink {
 	seen := sets.New[string]()
 	for _, link := range existing {
 		if link.URL != "" {
 			seen.Insert(link.URL)
 		}
 	}
+	var links []types.OutageLink
 	for _, link := range reported {
 		rawURL, linkType, ok := link.Normalize()
 		if !ok {
@@ -435,14 +450,21 @@ func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, repo
 			continue
 		}
 		seen.Insert(rawURL)
-		if err := p.outageManager.AddOutageLink(&types.OutageLink{
+		links = append(links, types.OutageLink{
 			OutageID: outageID,
 			URL:      rawURL,
 			LinkType: linkType,
-		}, monitorName); err != nil {
+		})
+	}
+	return links
+}
+
+func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, monitorName string, logger *logrus.Entry) {
+	for _, link := range newReportedLinks(outageID, reported, existing, logger) {
+		if err := p.outageManager.AddOutageLink(&link, monitorName); err != nil {
 			logger.WithFields(logrus.Fields{
 				"outage_id": outageID,
-				"url":       rawURL,
+				"url":       link.URL,
 				"error":     err,
 			}).Error("Failed to add reported link")
 		}

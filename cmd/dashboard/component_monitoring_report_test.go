@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -1401,6 +1405,38 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 	}
 }
 
+func TestPostComponentMonitorReportJSON_RejectsMalformedReasons(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		reason types.Reason
+	}{
+		{"unknown type", types.Reason{Type: "unknown", Check: "health"}},
+		{"missing type", types.Reason{Check: "health"}},
+		{"missing check", types.Reason{Type: types.CheckTypeHTTP}},
+		{"blank check", types.Reason{Type: types.CheckTypeHTTP, Check: " \t "}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := &outage.MockOutageManager{}
+			pings := &repositories.MockComponentPingRepository{}
+			cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
+			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil)
+			valid := singleStatusReport(types.StatusDown, types.Reason{Type: types.CheckTypeHTTP, Check: "health"})
+			malformed := singleStatusReport(types.StatusDown, tt.reason)
+			valid.Statuses = append(valid.Statuses, malformed.Statuses...)
+			body, err := json.Marshal(valid)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/component-monitor/report", bytes.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), userContextKey, "test-sa"))
+			recorder := httptest.NewRecorder()
+			handler.PostComponentMonitorReportJSON(recorder, req)
+			assert.Equal(t, http.StatusBadRequest, recorder.Code)
+			assert.Empty(t, pings.UpsertedPings)
+			assert.Empty(t, manager.CreatedOutages)
+			assert.Empty(t, manager.UpdatedOutages)
+		})
+	}
+}
+
 func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *testing.T) {
 	const monitor = "test-monitor"
 	manager := &outage.MockOutageManager{}
@@ -1414,10 +1450,11 @@ func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *te
 	second := types.Reason{Type: types.CheckTypeHTTP, Check: "readiness", Results: "unavailable"}
 	third := types.Reason{Type: types.CheckTypePrometheus, Check: first.Check, Results: "no healthy targets"}
 	var appendCalls int
-	manager.AppendReasonsFn = func(id uint, reasons []types.Reason, user string) error {
+	manager.AppendEvidenceToActiveOutageFn = func(id uint, reasons []types.Reason, links []types.OutageLink, user string) error {
 		appendCalls++
 		assert.Equal(t, manager.ActiveOutagesCreatedBy[0].ID, id)
 		assert.Equal(t, monitor, user)
+		assert.Empty(t, links)
 		manager.ActiveOutagesCreatedBy[0].Reasons = append(manager.ActiveOutagesCreatedBy[0].Reasons, reasons...)
 		return nil
 	}
@@ -1458,9 +1495,29 @@ func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *te
 		})
 	}
 
+	t.Run("link for a repeated reason uses the guarded append", func(t *testing.T) {
+		const url = "https://example.com/incident"
+		manager.AppendEvidenceToActiveOutageFn = func(id uint, reasons []types.Reason, links []types.OutageLink, user string) error {
+			assert.Equal(t, manager.ActiveOutagesCreatedBy[0].ID, id)
+			assert.Equal(t, monitor, user)
+			assert.Empty(t, reasons)
+			require.Len(t, links, 1)
+			assert.Equal(t, url, links[0].URL)
+			appendCalls++
+			return nil
+		}
+		reported := changed
+		reported.Links = []types.ReportedLink{{URL: url}}
+		status := singleStatusReport(types.StatusDown, reported).Statuses[0]
+		previousCalls := appendCalls
+		require.NoError(t, processor.processSingleOutage(status, monitor, sub, firstReported.Add(3*time.Minute), logger))
+		assert.Equal(t, previousCalls+1, appendCalls)
+		assert.Empty(t, manager.AddedLinks)
+	})
+
 	t.Run("append failure is returned without resolving the outage", func(t *testing.T) {
 		appendErr := errors.New("could not save reason")
-		manager.AppendReasonsFn = func(uint, []types.Reason, string) error { return appendErr }
+		manager.AppendEvidenceToActiveOutageFn = func(uint, []types.Reason, []types.OutageLink, string) error { return appendErr }
 		newReason := types.Reason{Type: types.CheckTypeSystemd, Check: "monitor.service"}
 		status := singleStatusReport(types.StatusDown, newReason).Statuses[0]
 		err := processor.processSingleOutage(status, monitor, sub, firstReported.Add(3*time.Minute), logger)

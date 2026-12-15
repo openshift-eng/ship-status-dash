@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/pkg/types"
 )
@@ -30,7 +31,7 @@ type OutageRepository interface {
 	GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error)
 	GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error)
 	FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error)
-	AppendReasons(outageID uint, reasons []types.Reason, user string) error
+	AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (linksAdded bool, err error)
 
 	GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error)
 	GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error)
@@ -223,26 +224,40 @@ func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, sub
 	return activeOutages, err
 }
 
-// AppendReasons locks an outage before checking that it's still active and deduplicating reasons.
-// GORM saves only the supplied has-many reason rows without removing existing rows, and the outage update hooks audit the append.
-func (r *gormOutageRepository) AppendReasons(outageID uint, reasons []types.Reason, user string) error {
-	if len(reasons) == 0 {
-		return nil
+// AppendEvidenceToActiveOutage skips resolved outages under the row lock.
+// GORM appends the supplied has-many rows, and the outage update hooks audit both associations.
+func (r *gormOutageRepository) AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
+	if len(reasons) == 0 && len(links) == 0 {
+		return false, nil
 	}
-	return r.db.WithContext(context.WithValue(context.Background(), types.CurrentUserKey, user)).Transaction(func(tx *gorm.DB) error {
+	var linksAdded bool
+	err := r.db.WithContext(context.WithValue(context.Background(), types.CurrentUserKey, user)).Transaction(func(tx *gorm.DB) error {
 		var outage types.Outage
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Reasons").First(&outage, outageID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Reasons").Preload("Links").First(&outage, outageID).Error; err != nil {
 			return err
 		}
 		if outage.EndTime.Valid {
 			return nil
 		}
 		outage.Reasons = types.NewReasons(outage.Reasons, reasons)
-		if len(outage.Reasons) == 0 {
+		seen := sets.New[string]()
+		for _, link := range outage.Links {
+			seen.Insert(link.URL)
+		}
+		outage.Links = nil
+		for _, link := range links {
+			if !seen.Has(link.URL) {
+				seen.Insert(link.URL)
+				outage.Links = append(outage.Links, link)
+			}
+		}
+		linksAdded = len(outage.Links) > 0
+		if len(outage.Reasons) == 0 && !linksAdded {
 			return nil
 		}
-		return tx.Model(&outage).Select("UpdatedAt", "Reasons").Updates(&outage).Error
+		return tx.Model(&outage).Select("UpdatedAt", "Reasons", "Links").Updates(&outage).Error
 	})
+	return err == nil && linksAdded, err
 }
 
 // FindReopenableOutage returns the most recently-closed outage within the flap window that
