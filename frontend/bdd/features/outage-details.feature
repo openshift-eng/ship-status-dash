@@ -39,6 +39,15 @@ Feature: Outage Details
     And I should see a rendered code block containing "HTTP 500"
     And I should see rendered bold text "500 errors"
 
+  Scenario: JUnit outage shows the failure pattern and build history as Markdown
+    Given I open a repeated-failure outage reported by the JUnit monitor
+    Then I should see a rendered heading "periodic-ci-openshift-hypershift-release-5.2-periodics-e2e-aws-ovn-conformance"
+    And I should see the description "2 of the last 2 run(s) share the same failure pattern (threshold 2)."
+    And I should see rendered bold text "Failure pattern:"
+    And I should see the description "Failure pattern: failed: git-clone, quay-pull"
+    And I should see 2 rendered list items containing "2/4 tests failed: git-clone, quay-pull"
+    And I should see a rendered link "build 200" pointing to "https://prow.ci.openshift.org/view/gs/test-platform-results-public/logs/periodic-ci-openshift-hypershift-release-5.2-periodics-e2e-aws-ovn-conformance/200"
+
   Scenario: Triage note renders Markdown formatting
     Given I navigate to outage 2 for "sippy/sippy-ui" as a guest
     Then I should see rendered bold text "database logs"
