@@ -31,22 +31,41 @@ const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
 const PAYLOAD_STACK_BREAKPOINT = 800
 
+const ANALYSIS_PENDING = 'Pending'
+const AWAITING_ANALYSIS_LABEL = `${OUTCOME_REJECTED} · analysis pending`
+
 const occurredAt = (item: SLOItem) => Date.parse(item.occurred_at)
 
 const newestFirst = (first: SLOItem, second: SLOItem) => occurredAt(second) - occurredAt(first)
 
+const newestFirstByID = (first: SLOItem, second: SLOItem) =>
+  newestFirst(first, second) || second.id - first.id
+
+// A Pending row the release controller already rejected, waiting only on payload-agent analysis.
+const awaitingAnalysis = (item: SLOItem) =>
+  item.outcome === OUTCOME_PENDING &&
+  item.details.controller_verdict === OUTCOME_REJECTED &&
+  item.details.analysis_status === ANALYSIS_PENDING
+
+// Mirrors DisplayItems in pkg/slo/payloadstreams/v1/prune.go. Rows awaiting
+// analysis already have a verdict: they always show, never take a completed
+// slot, and hide an older in-flight row.
 const streamPayloads = (rows: SLOItem[], stream: string, recent: number) => {
   const streamRows = rows.filter((item) => item.group_key === stream)
   const completed = streamRows.filter((item) => item.outcome !== OUTCOME_PENDING).sort(newestFirst)
-  const pending = streamRows
-    .filter((item) => item.outcome === OUTCOME_PENDING)
-    .sort((first, second) => newestFirst(first, second) || second.id - first.id)[0]
-  const newestCompleted = completed[0]
-  const pendingIsNewer =
-    pending && (!newestCompleted || occurredAt(pending) > occurredAt(newestCompleted))
+  const awaiting = streamRows.filter(awaitingAnalysis).sort(newestFirstByID)
+  const inFlight = streamRows
+    .filter((item) => item.outcome === OUTCOME_PENDING && !awaitingAnalysis(item))
+    .sort(newestFirstByID)[0]
+  const newestVerdictAt = Math.max(
+    ...[completed[0], awaiting[0]].filter((item) => item !== undefined).map(occurredAt),
+  )
+  const inFlightIsNewer = inFlight && occurredAt(inFlight) > newestVerdictAt
+  const recentCompleted = completed.slice(0, recent)
   return {
-    pending: pendingIsNewer ? pending : undefined,
-    completed: completed.slice(0, recent),
+    pending: inFlightIsNewer ? inFlight : undefined,
+    completed: recentCompleted,
+    verdicts: [...recentCompleted, ...awaiting].sort(newestFirst),
   }
 }
 
@@ -438,7 +457,7 @@ interface FailedJobsProps {
 const failedJobsLabel = (count: number) =>
   `${count} blocking ${count === 1 ? 'job' : 'jobs'} failed`
 
-const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
+const PendingJobs = ({ jobs, heading }: { jobs: SLOJob[]; heading: string }) => {
   const [jobsOpen, setJobsOpen] = useState(true)
   if (jobs.length === 0) {
     return null
@@ -452,7 +471,7 @@ const PendingJobs = ({ jobs }: { jobs: SLOJob[] }) => {
           startIcon={jobsOpen ? <ExpandLess /> : <ExpandMore />}
           onClick={() => setJobsOpen((open) => !open)}
         >
-          Failed blocking jobs with exhausted retries
+          {heading}
         </JobsToggle>
         {jobsOpen && (
           <PendingJobList>
@@ -634,17 +653,22 @@ interface PayloadRowProps {
 
 const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowProps) => {
   const isPending = row.outcome === OUTCOME_PENDING
+  const awaiting = awaitingAnalysis(row)
   const finished =
-    !isPending && row.details.finished_at ? finishedLabel(row.details.finished_at) : ''
-  const started = isPending ? startedLabel(row.occurred_at) : ''
+    (!isPending || awaiting) && row.details.finished_at
+      ? finishedLabel(row.details.finished_at)
+      : ''
+  const started = isPending && !awaiting ? startedLabel(row.occurred_at) : ''
   const clear = !isPending && row.details.jobs.length === 0
-  const tone: RowTone | undefined = isPending
-    ? 'pending'
-    : row.outcome === OUTCOME_REJECTED
-      ? 'down'
-      : clear
-        ? 'healthy'
-        : undefined
+  const tone: RowTone | undefined = awaiting
+    ? 'down'
+    : isPending
+      ? 'pending'
+      : row.outcome === OUTCOME_REJECTED
+        ? 'down'
+        : clear
+          ? 'healthy'
+          : undefined
   return (
     <PayloadArticle tone={tone} aria-label={row.item_key}>
       <FactPanel pendingWithoutJobs={isPending && row.details.jobs.length === 0}>
@@ -670,7 +694,11 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
           <FactLabel>Phase</FactLabel>
           <FactValue>
             <PhaseValue>
-              <Chip size="small" label={row.outcome} color={outcomeChipColor(row.outcome)} />
+              <Chip
+                size="small"
+                label={awaiting ? AWAITING_ANALYSIS_LABEL : row.outcome}
+                color={awaiting ? 'error' : outcomeChipColor(row.outcome)}
+              />
               {started && <JobNote component="span">{started}</JobNote>}
               {finished && <JobNote component="span">{finished}</JobNote>}
             </PhaseValue>
@@ -737,7 +765,12 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
         <PendingStatusIcon data-testid="ScheduleIcon" aria-hidden="true" />
       )}
       {isPending ? (
-        <PendingJobs jobs={row.details.jobs} />
+        <PendingJobs
+          jobs={row.details.jobs}
+          heading={
+            awaiting ? 'Failed blocking jobs' : 'Failed blocking jobs with exhausted retries'
+          }
+        />
       ) : (
         <CompletedJobsArea>
           <FailedJobs
@@ -829,12 +862,12 @@ const PayloadStreamsWorkspace = ({
           )}
           {groupStreams.map((stream) => {
             const streamEval = streamEvals.find((item) => item.key === stream.name)
-            const { pending, completed } = streamPayloads(
+            const { pending, completed, verdicts } = streamPayloads(
               items,
               stream.name,
               settings.recent_payloads,
             )
-            const rows = pending ? [pending, ...completed] : completed
+            const rows = pending ? [pending, ...verdicts] : verdicts
             return (
               <StreamWell
                 key={stream.name}

@@ -575,6 +575,32 @@ func TestPutSLOItemJSON(t *testing.T) {
 	assert.Equal(t, []types.SLOWorkspaceItem{item}, repo.Items)
 }
 
+func TestPutSLOItemJSONRejectsVerdictOnCompletedRow(t *testing.T) {
+	repo := &repositories.MockSLOWorkspaceRepository{}
+	h := newTestHandlersWithSLO(t, sloHandlerConfig(), &outage.MockOutageManager{}, nil, repo)
+
+	body := `{
+		"kind":"payload_streams",
+		"schema_version":1,
+		"item_key":"new-item",
+		"group_key":"nightly",
+		"occurred_at":"2026-12-13T17:35:28Z",
+		"outcome":" Rejected ",
+		"details":{"payload_url":"https://example.com/p","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}
+	}`
+	req := httptest.NewRequest(http.MethodPut, "/api/teams/TRT/slo/items", bytes.NewBufferString(body))
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, "developer"))
+	req = mux.SetURLVars(req, map[string]string{"team": "TRT"})
+	rr := httptest.NewRecorder()
+	h.PutSLOItemJSON(rr, req)
+
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	var got map[string]string
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	assert.Contains(t, got["error"], "require outcome Pending")
+	assert.Empty(t, repo.Items)
+}
+
 func TestDeleteSLOItemJSON(t *testing.T) {
 	tests := []struct {
 		name     string

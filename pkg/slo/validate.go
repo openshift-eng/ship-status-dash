@@ -22,12 +22,13 @@ func ValidateSettings(ws *types.SLOWorkspace) error {
 	return err
 }
 
-// ValidateDetails checks details against the schema for kind and schemaVersion.
-func ValidateDetails(kind string, schemaVersion int, details []byte) error {
+// ValidateDetails checks details against the schema for kind and schemaVersion,
+// including rules that depend on the row outcome.
+func ValidateDetails(kind string, schemaVersion int, outcome string, details []byte) error {
 	if !KnownWorkspace(kind, schemaVersion) {
 		return fmt.Errorf("unknown workspace schema %s v%d", kind, schemaVersion)
 	}
-	return v1.ValidateDetails(details)
+	return v1.ValidateItem(outcome, details)
 }
 
 // PruneIDs returns workspace rows the registered evaluator wants deleted.

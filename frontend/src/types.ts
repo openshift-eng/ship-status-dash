@@ -221,6 +221,8 @@ export interface SLOPayloadDetails {
   payload_url?: string
   analysis_url?: string
   finished_at?: string
+  controller_verdict?: string
+  analysis_status?: string
   qualifiers?: SLOPayloadQualifier[]
   shared_causes?: SLOSharedCause[]
   jobs: SLOJob[]

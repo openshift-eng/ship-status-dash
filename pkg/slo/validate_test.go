@@ -21,6 +21,7 @@ func TestValidateDetails(t *testing.T) {
 		name    string
 		kind    string
 		version int
+		outcome string
 		details []byte
 		wantErr string
 	}{
@@ -156,10 +157,61 @@ func TestValidateDetails(t *testing.T) {
 			details: []byte(`{"payload_url":"https://example.test","jobs":[{"name":"e2e","url":"https://prow.example/job","state":"failure","note_ids":["missing"]}]}`),
 			wantErr: "does not match a shared cause",
 		},
+		{
+			name:    "rejected awaiting analysis",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`),
+		},
+		{
+			name:    "verdict without analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
+			wantErr: "controller_verdict and analysis_status must be set together",
+		},
+		{
+			name:    "analysis status without verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "controller_verdict and analysis_status must be set together",
+		},
+		{
+			name:    "accepted verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Accepted","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "controller_verdict must be Rejected",
+		},
+		{
+			name:    "unknown analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Done","jobs":[]}`),
+			wantErr: "analysis_status must be Pending",
+		},
+		{
+			name:    "verdict fields on completed row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeRejected,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "require outcome Pending",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateDetails(tt.kind, tt.version, tt.details)
+			outcome := tt.outcome
+			if outcome == "" {
+				outcome = payloadv1.OutcomeRejected
+			}
+			err := ValidateDetails(tt.kind, tt.version, outcome, tt.details)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

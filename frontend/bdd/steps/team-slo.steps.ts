@@ -14,6 +14,7 @@ import {
   mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
   mockLongUnbrokenStreamName,
+  mockTRTAwaitingAnalysisTeamSLO,
   mockTRTPayloadItem,
   mockTRTPendingTeamSLO,
   mockTRTQualifierStatesItem,
@@ -86,6 +87,34 @@ When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
   await teamPage.goto('TRT')
   await expect(page.getByRole('button', { name: 'Add payload' })).toBeVisible()
 })
+
+When('I open the TRT team SLO page with payloads awaiting analysis', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))
+  await installTRTSLOMocks(page, mockTRTAwaitingAnalysisTeamSLO)
+  const teamPage = new TeamSLOPage(page)
+  await teamPage.goto('TRT')
+  await expect(page.getByRole('button', { name: 'Add payload' })).toBeVisible()
+})
+
+Then(
+  'the {string} payload shows a Rejected analysis pending phase without an Edit button',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    const phase = row.locator('.MuiChip-root').filter({ hasText: /^Rejected · analysis pending$/ })
+    await expect(phase).toBeVisible()
+    await expect(phase).toHaveClass(/MuiChip-colorError/)
+    await expect(phase.locator('..').getByText(/^Finished /)).toBeVisible()
+    await expect(row.getByText(/^Started /)).toHaveCount(0)
+    await expect(row.getByRole('link', { name: 'Release controller' })).toHaveAttribute(
+      'href',
+      `https://example.com/${key}`,
+    )
+    await expect(row.getByRole('link', { name: 'Payload agent' })).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Failed blocking jobs' })).toBeVisible()
+    await expect(row.getByRole('link', { name: 'e2e-hypershift-conformance' })).toBeVisible()
+    await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  },
+)
 
 When('I open the TRT team SLO page with configured streams', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))

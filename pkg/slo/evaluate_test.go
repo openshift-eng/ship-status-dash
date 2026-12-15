@@ -2,6 +2,7 @@ package slo
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -529,4 +530,100 @@ func TestPruneAndDisplayPending(t *testing.T) {
 			assert.Equal(t, test.shown, shown)
 		})
 	}
+}
+
+func TestRejectedAwaitingAnalysis(t *testing.T) {
+	now := time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
+	settings := payloadv1.Settings{
+		Window: "24h", MinAccepted: 1, RecentPayloads: 1,
+		Streams: []payloadv1.Stream{{ReleaseController: "amd64", Name: "nightly"}},
+	}
+	awaitingDetails := json.RawMessage(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`)
+	plainDetails := json.RawMessage(`{"payload_url":"https://example.test","jobs":[]}`)
+	row := func(id uint, stream, outcome string, offset time.Duration, details json.RawMessage) types.SLOWorkspaceItem {
+		return types.SLOWorkspaceItem{
+			Model: gorm.Model{ID: id}, Kind: payloadv1.Kind, ItemKey: fmt.Sprintf("tag-%d", id), GroupKey: stream,
+			Outcome: outcome, OccurredAt: now.Add(offset), Details: details,
+		}
+	}
+	newerInFlight := row(1, "nightly", payloadv1.OutcomePending, -40*time.Minute, plainDetails)
+	newerFinished := row(1, "nightly", payloadv1.OutcomeAccepted, -40*time.Minute, plainDetails)
+	olderAwaiting := row(2, "nightly", payloadv1.OutcomePending, -7*time.Hour, awaitingDetails)
+	olderCompleted := row(2, "nightly", payloadv1.OutcomeRejected, -7*time.Hour, plainDetails)
+	recentRejected := row(3, "nightly", payloadv1.OutcomeRejected, -2*time.Hour, plainDetails)
+	oldAccepted := row(4, "nightly", payloadv1.OutcomeAccepted, -10*time.Hour, plainDetails)
+	staleAwaiting := row(5, "nightly", payloadv1.OutcomePending, -40*time.Hour, awaitingDetails)
+	staleRejected := row(6, "nightly", payloadv1.OutcomeRejected, -36*time.Hour, plainDetails)
+	olderInFlight := row(7, "nightly", payloadv1.OutcomePending, -9*time.Hour, plainDetails)
+	unwatchedAwaiting := row(8, "removed", payloadv1.OutcomePending, -30*time.Hour, awaitingDetails)
+	secondAwaiting := row(9, "nightly", payloadv1.OutcomePending, -8*time.Hour, awaitingDetails)
+
+	for _, test := range []struct {
+		name  string
+		items []types.SLOWorkspaceItem
+		drop  []uint
+		shown []uint
+	}{
+		{
+			name:  "older awaiting row shows beside the newer in-flight row without using a completed slot",
+			items: []types.SLOWorkspaceItem{newerInFlight, olderAwaiting, recentRejected, oldAccepted},
+			shown: []uint{newerInFlight.ID, recentRejected.ID, olderAwaiting.ID},
+		},
+		{
+			name:  "newer nightly finishing first does not hide the awaiting row",
+			items: []types.SLOWorkspaceItem{newerFinished, olderAwaiting, recentRejected, oldAccepted},
+			shown: []uint{newerFinished.ID, olderAwaiting.ID},
+		},
+		{
+			name:  "awaiting row outside the window is retained and displayed",
+			items: []types.SLOWorkspaceItem{recentRejected, staleRejected, staleAwaiting},
+			drop:  []uint{staleRejected.ID},
+			shown: []uint{recentRejected.ID, staleAwaiting.ID},
+		},
+		{
+			name:  "awaiting row newer than an in-flight row supersedes it",
+			items: []types.SLOWorkspaceItem{olderAwaiting, olderInFlight},
+			shown: []uint{olderAwaiting.ID},
+		},
+		{
+			name:  "every awaiting row displays",
+			items: []types.SLOWorkspaceItem{staleAwaiting, olderAwaiting, secondAwaiting},
+			shown: []uint{olderAwaiting.ID, secondAwaiting.ID, staleAwaiting.ID},
+		},
+		{
+			name:  "awaiting row on an unwatched stream follows the global window",
+			items: []types.SLOWorkspaceItem{unwatchedAwaiting},
+			drop:  []uint{unwatchedAwaiting.ID},
+		},
+		{
+			name:  "completed in place the row uses the normal completed slot",
+			items: []types.SLOWorkspaceItem{newerFinished, olderCompleted},
+			shown: []uint{newerFinished.ID},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert.ElementsMatch(t, test.drop, payloadv1.PruneIDs(now, settings, test.items))
+			var shown []uint
+			for _, item := range payloadv1.DisplayItems(settings, test.items) {
+				shown = append(shown, item.ID)
+			}
+			assert.Equal(t, test.shown, shown)
+		})
+	}
+
+	t.Run("awaiting rows do not count toward acceptance", func(t *testing.T) {
+		named := types.NamedSLO{Workspace: &types.SLOWorkspace{Kind: payloadv1.Kind}}
+		result := payloadv1.Evaluate(now, named, settings, []types.SLOWorkspaceItem{olderAwaiting})
+		require.Len(t, result.Streams, 1)
+		assert.Zero(t, result.Streams[0].Accepted)
+		assert.False(t, result.Met)
+	})
+
+	t.Run("AwaitingAnalysis", func(t *testing.T) {
+		assert.True(t, payloadv1.AwaitingAnalysis(olderAwaiting))
+		assert.False(t, payloadv1.AwaitingAnalysis(newerInFlight))
+		assert.False(t, payloadv1.AwaitingAnalysis(row(10, "nightly", payloadv1.OutcomeRejected, 0, awaitingDetails)))
+		assert.False(t, payloadv1.AwaitingAnalysis(row(11, "nightly", payloadv1.OutcomePending, 0, json.RawMessage(`{`))))
+		assert.False(t, payloadv1.AwaitingAnalysis(row(12, "nightly", payloadv1.OutcomePending, 0, nil)))
+	})
 }

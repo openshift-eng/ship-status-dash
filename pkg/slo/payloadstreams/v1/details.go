@@ -7,16 +7,22 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"ship-status-dash/pkg/types"
 )
 
 // PayloadDetails is the payload_streams schema version 1 document.
 type PayloadDetails struct {
-	PayloadURL   string             `json:"payload_url"`
-	AnalysisURL  string             `json:"analysis_url,omitempty"`
-	FinishedAt   string             `json:"finished_at,omitempty"`
-	Qualifiers   []PayloadQualifier `json:"qualifiers,omitempty"`
-	SharedCauses []SharedCause      `json:"shared_causes,omitempty"`
-	Jobs         []PayloadJob       `json:"jobs"`
+	PayloadURL  string `json:"payload_url"`
+	AnalysisURL string `json:"analysis_url,omitempty"`
+	FinishedAt  string `json:"finished_at,omitempty"`
+	// ControllerVerdict and AnalysisStatus mark a Pending row whose payload the
+	// release controller already rejected while payload-agent analysis runs.
+	ControllerVerdict string             `json:"controller_verdict,omitempty"`
+	AnalysisStatus    string             `json:"analysis_status,omitempty"`
+	Qualifiers        []PayloadQualifier `json:"qualifiers,omitempty"`
+	SharedCauses      []SharedCause      `json:"shared_causes,omitempty"`
+	Jobs              []PayloadJob       `json:"jobs"`
 }
 
 // PayloadQualifier is one release-controller qualifier chip on a payload.
@@ -91,6 +97,9 @@ func (d PayloadDetails) Validate() error {
 	if err := validateQualifiers(d.Qualifiers); err != nil {
 		return err
 	}
+	if err := d.validateAnalysisPending(); err != nil {
+		return err
+	}
 	noteIDs := make(map[string]struct{}, len(d.SharedCauses))
 	for i, note := range d.SharedCauses {
 		id := note.ID
@@ -158,6 +167,36 @@ const (
 	OutcomeRejected = "Rejected"
 )
 
+// AnalysisPending is the analysis_status for a payload-agent job that has not finished.
+const AnalysisPending = "Pending"
+
+func (d PayloadDetails) validateAnalysisPending() error {
+	if d.ControllerVerdict != "" && d.ControllerVerdict != OutcomeRejected {
+		return fmt.Errorf("controller_verdict must be %s", OutcomeRejected)
+	}
+	if d.AnalysisStatus != "" && d.AnalysisStatus != AnalysisPending {
+		return fmt.Errorf("analysis_status must be %s", AnalysisPending)
+	}
+	if (d.ControllerVerdict == "") != (d.AnalysisStatus == "") {
+		return fmt.Errorf("controller_verdict and analysis_status must be set together")
+	}
+	return nil
+}
+
+// AwaitingAnalysis reports whether a stored Pending row is a completed payload
+// the release controller rejected while its payload-agent job still runs.
+// These rows are not in-flight payloads, so the newest-pending rule does not apply.
+func AwaitingAnalysis(item types.SLOWorkspaceItem) bool {
+	if item.Outcome != OutcomePending || len(item.Details) == 0 {
+		return false
+	}
+	var doc PayloadDetails
+	if err := json.Unmarshal(item.Details, &doc); err != nil {
+		return false
+	}
+	return doc.ControllerVerdict == OutcomeRejected && doc.AnalysisStatus == AnalysisPending
+}
+
 const (
 	QualifierPassed   = "Passed"
 	QualifierFailed   = "Failed"
@@ -219,9 +258,26 @@ func validateQualifierURL(index int, raw string) error {
 
 // ValidateDetails decodes details and checks the payload_streams v1 document.
 func ValidateDetails(details []byte) error {
-	doc, err := DecodeDetails(details)
+	_, err := decodeAndValidate(details)
+	return err
+}
+
+// ValidateItem checks details together with the row outcome.
+func ValidateItem(outcome string, details []byte) error {
+	doc, err := decodeAndValidate(details)
 	if err != nil {
 		return err
 	}
-	return doc.Validate()
+	if doc.ControllerVerdict != "" && outcome != OutcomePending {
+		return fmt.Errorf("controller_verdict and analysis_status require outcome %s", OutcomePending)
+	}
+	return nil
+}
+
+func decodeAndValidate(details []byte) (PayloadDetails, error) {
+	doc, err := DecodeDetails(details)
+	if err != nil {
+		return PayloadDetails{}, err
+	}
+	return doc, doc.Validate()
 }
