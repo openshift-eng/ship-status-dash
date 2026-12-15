@@ -15,6 +15,8 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
+var ErrOutageNotActive = errors.New("outage is no longer active")
+
 // OutageRepository defines the interface for outage and reason database operations.
 type OutageRepository interface {
 	CreateOutage(outage *types.Outage, user string) error
@@ -224,12 +226,9 @@ func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, sub
 	return activeOutages, err
 }
 
-// AppendEvidenceToActiveOutage skips resolved outages under the row lock.
+// AppendEvidenceToActiveOutage returns ErrOutageNotActive if the outage is resolved under the row lock.
 // GORM appends the supplied has-many rows, and the outage update hooks audit both associations.
 func (r *gormOutageRepository) AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
-	if len(reasons) == 0 && len(links) == 0 {
-		return false, nil
-	}
 	var linksAdded bool
 	err := r.db.WithContext(context.WithValue(context.Background(), types.CurrentUserKey, user)).Transaction(func(tx *gorm.DB) error {
 		var outage types.Outage
@@ -237,7 +236,7 @@ func (r *gormOutageRepository) AppendEvidenceToActiveOutage(outageID uint, reaso
 			return err
 		}
 		if outage.EndTime.Valid {
-			return nil
+			return ErrOutageNotActive
 		}
 		outage.Reasons = types.NewReasons(outage.Reasons, reasons)
 		seen := sets.New[string]()

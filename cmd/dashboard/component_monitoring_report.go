@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -189,13 +190,16 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 		reasons = append(reasons, reason)
 	}
 
-	if len(activeOutages) > 0 {
-		return p.appendMonitorEvidence(&activeOutages[0], reasons, monitorName, logger)
-	}
-
 	if len(reasons) == 0 {
 		logger.Warn("No reasons provided for unhealthy status, skipping")
 		return nil
+	}
+
+	if len(activeOutages) > 0 {
+		err := p.appendMonitorEvidence(&activeOutages[0], reasons, monitorName, logger)
+		if !errors.Is(err, repositories.ErrOutageNotActive) {
+			return err
+		}
 	}
 
 	return p.createOrReopenOutage(status, subComponent, now, severity, defaultMonitorOutageDescription, reasons, nil, monitorName, logger)
@@ -423,9 +427,6 @@ func linksFromReasons(reasons []types.Reason) []types.ReportedLink {
 func (p *ComponentMonitorReportProcessor) appendMonitorEvidence(active *types.Outage, reasons []types.Reason, monitorName string, logger *logrus.Entry) error {
 	added := types.NewReasons(active.Reasons, reasons)
 	links := newReportedLinks(active.ID, linksFromReasons(reasons), active.Links, logger)
-	if len(added) == 0 && len(links) == 0 {
-		return nil
-	}
 	if err := p.outageManager.AppendEvidenceToActiveOutage(active.ID, added, links, monitorName); err != nil {
 		return fmt.Errorf("append evidence to active outage %d: %w", active.ID, err)
 	}
