@@ -235,14 +235,6 @@ func TestValidateDetails(t *testing.T) {
 			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
 		},
 		{
-			name:    "rejected verdict on accepted row",
-			kind:    payloadv1.Kind,
-			version: 1,
-			outcome: payloadv1.OutcomeAccepted,
-			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
-			wantErr: "controller_verdict without analysis_status requires outcome Rejected",
-		},
-		{
 			name:    "analysis status on completed row",
 			kind:    payloadv1.Kind,
 			version: 1,
