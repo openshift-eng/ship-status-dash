@@ -143,6 +143,24 @@ export const mockActiveOutage: Outage = {
   description: 'Deck UI is slow to respond',
   created_by: 'testuser',
   confirmed_at: { Time: '', Valid: false },
+  reasons: [
+    {
+      ID: 2,
+      CreatedAt: '2026-08-10T12:30:00Z',
+      UpdatedAt: '2026-08-10T12:30:00Z',
+      type: 'http',
+      check: 'Deck HTTP health',
+      results: 'Check timed out',
+    },
+    {
+      ID: 1,
+      CreatedAt: '2026-08-10T12:35:00Z',
+      UpdatedAt: '2026-08-10T12:35:00Z',
+      type: 'prometheus',
+      check: 'Deck replica availability',
+      results: 'No healthy targets',
+    },
+  ],
 }
 
 export const mockResolvedOutage: Outage = {

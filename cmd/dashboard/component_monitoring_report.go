@@ -170,18 +170,30 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 		return nil
 	}
 
+	reasons := make([]types.Reason, 0, len(status.Reasons))
+	for _, reported := range status.Reasons {
+		reason := types.Reason{Type: reported.Type, Check: reported.Check, Results: reported.Results, Links: reported.Links}
+		reason.CreatedAt = now.UTC()
+		reasons = append(reasons, reason)
+	}
+
 	if len(activeOutages) > 0 {
-		logger.WithField("outage_id", activeOutages[0].ID).Debug("Active outage from this component-monitor already exists, skipping creation")
-		p.applyReportedLinks(activeOutages[0].ID, linksFromReasons(status.Reasons), activeOutages[0].Links, monitorName, logger)
+		active := &activeOutages[0]
+		if added := types.NewReasons(active.Reasons, reasons); len(added) > 0 {
+			if err := p.outageManager.AppendReasons(active.ID, added, monitorName); err != nil {
+				return fmt.Errorf("append reasons to active outage %d: %w", active.ID, err)
+			}
+		}
+		p.applyReportedLinks(active.ID, linksFromReasons(reasons), active.Links, monitorName, logger)
 		return nil
 	}
 
-	if len(status.Reasons) == 0 {
+	if len(reasons) == 0 {
 		logger.Warn("No reasons provided for unhealthy status, skipping")
 		return nil
 	}
 
-	return p.createOrReopenOutage(status, subComponent, now, severity, defaultMonitorOutageDescription, status.Reasons, nil, monitorName, logger)
+	return p.createOrReopenOutage(status, subComponent, now, severity, defaultMonitorOutageDescription, reasons, nil, monitorName, logger)
 }
 
 // processPerReason keeps one active outage per incoming probe reason (Type+Check).
@@ -339,8 +351,8 @@ func (p *ComponentMonitorReportProcessor) reopenOutage(o *types.Outage, severity
 		outageLogger.WithField("error", err).Error("Failed to reopen outage")
 		return
 	}
-	if added := newReasons(o.Reasons, incoming); len(added) > 0 {
-		if err := p.outageManager.AppendReasons(o.ID, added); err != nil {
+	if added := types.NewReasons(o.Reasons, incoming); len(added) > 0 {
+		if err := p.outageManager.AppendReasons(o.ID, added, monitorName); err != nil {
 			outageLogger.WithField("error", err).Error("Failed to append new reasons to reopened outage")
 		}
 	}
@@ -374,35 +386,17 @@ func (p *ComponentMonitorReportProcessor) createMonitorOutage(
 	if message, valid := outage.Validate(); !valid {
 		return fmt.Errorf("validation failed: %s", message)
 	}
-	if err := p.outageManager.CreateOutage(&outage, reasons, monitorName, ""); err != nil {
+	distinct := types.NewReasons(nil, reasons)
+	if err := p.outageManager.CreateOutage(&outage, distinct, monitorName, ""); err != nil {
 		logger.WithField("error", err).Error("Failed to create outage")
 		return nil
 	}
 	p.applyReportedLinks(outage.ID, linksFromReasons(reasons), nil, monitorName, logger)
 	logger.WithFields(logrus.Fields{
 		"outage_id":    outage.ID,
-		"reason_count": len(reasons),
+		"reason_count": len(distinct),
 	}).Info("Successfully created outage with reasons")
 	return nil
-}
-
-// newReasons returns reasons from incoming that are not already present in existing,
-// matched by Type and Check.
-func newReasons(existing, incoming []types.Reason) []types.Reason {
-	var result []types.Reason
-	for _, r := range incoming {
-		found := false
-		for _, e := range existing {
-			if e.Type == r.Type && e.Check == r.Check {
-				found = true
-				break
-			}
-		}
-		if !found {
-			result = append(result, r)
-		}
-	}
-	return result
 }
 
 func reasonIdentity(r types.Reason) string {

@@ -37,7 +37,7 @@ type OutageManager interface {
 	GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error)
 	GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error)
 	FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error)
-	AppendReasons(outageID uint, reasons []types.Reason) error
+	AppendReasons(outageID uint, reasons []types.Reason, user string) error
 	GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error)
 	GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error)
 	GetActiveSuspectedOutagesForComponent(componentSlug string) ([]types.Outage, error)
@@ -223,9 +223,9 @@ func (m *DBOutageManager) FindReopenableOutage(componentSlug, subComponentSlug, 
 	return outageRepo.FindReopenableOutage(componentSlug, subComponentSlug, createdBy, since, reasons)
 }
 
-func (m *DBOutageManager) AppendReasons(outageID uint, reasons []types.Reason) error {
+func (m *DBOutageManager) AppendReasons(outageID uint, reasons []types.Reason, user string) error {
 	outageRepo := repositories.NewGORMOutageRepository(m.db)
-	return outageRepo.AppendReasons(outageID, reasons)
+	return outageRepo.AppendReasons(outageID, reasons, user)
 }
 
 func (m *DBOutageManager) GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error) {
@@ -366,7 +366,7 @@ func isUniqueViolation(err error) bool {
 // snapshotOutage captures the full outage state as JSON for before/after audit log comparison.
 func (m *DBOutageManager) snapshotOutage(outageID uint) []byte {
 	var outage types.Outage
-	if err := m.db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&outage, outageID).Error; err != nil {
+	if err := m.db.Preload("Reasons", types.OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&outage, outageID).Error; err != nil {
 		return nil
 	}
 	data, err := json.Marshal(outage)
@@ -480,7 +480,7 @@ func (m *DBOutageManager) DeleteOutageLink(outageID, linkID uint, user string) e
 // loadOutage captures the pre-mutation state so reportChildUpdate can diff against post-mutation.
 func (m *DBOutageManager) loadOutage(outageID uint) *types.Outage {
 	var outage types.Outage
-	if err := m.db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&outage, outageID).Error; err != nil {
+	if err := m.db.Preload("Reasons", types.OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&outage, outageID).Error; err != nil {
 		return nil
 	}
 	return &outage

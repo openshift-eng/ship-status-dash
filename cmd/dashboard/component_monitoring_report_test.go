@@ -1401,61 +1401,72 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 	}
 }
 
-func TestNewReasons(t *testing.T) {
-	prometheus := types.Reason{Type: types.CheckTypePrometheus, Check: "up == 0"}
-	http := types.Reason{Type: types.CheckTypeHTTP, Check: "status != 200"}
-	systemd := types.Reason{Type: types.CheckTypeSystemd, Check: "service-down"}
+func TestComponentMonitorReportProcessor_SingleOutageReasonHistory(t *testing.T) {
+	const monitor = "test-monitor"
+	manager := &outage.MockOutageManager{}
+	processor := &ComponentMonitorReportProcessor{outageManager: manager}
+	sub := &types.SubComponent{Monitoring: repositories.TestConfig(true, false).Components[0].Subcomponents[0].Monitoring}
+	logger := logrus.NewEntry(logrus.New())
+	firstReported := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
+	first := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	first.CreatedAt = firstReported.Add(-time.Hour)
+	changed := types.Reason{Type: first.Type, Check: first.Check, Results: "unavailable"}
+	second := types.Reason{Type: types.CheckTypeHTTP, Check: "readiness", Results: "unavailable"}
+	third := types.Reason{Type: types.CheckTypePrometheus, Check: first.Check, Results: "no healthy targets"}
+	var appendCalls int
+	manager.AppendReasonsFn = func(id uint, reasons []types.Reason, user string) error {
+		appendCalls++
+		assert.Equal(t, manager.ActiveOutagesCreatedBy[0].ID, id)
+		assert.Equal(t, monitor, user)
+		manager.ActiveOutagesCreatedBy[0].Reasons = append(manager.ActiveOutagesCreatedBy[0].Reasons, reasons...)
+		return nil
+	}
 
 	tests := []struct {
-		name     string
-		existing []types.Reason
-		incoming []types.Reason
-		want     []types.Reason
+		name        string
+		reasons     []types.Reason
+		wantReasons []types.Reason
+		wantCalls   int
 	}{
-		{
-			name:     "probe has reason not in outage",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{http},
-			want:     []types.Reason{http},
-		},
-		{
-			name:     "probe has same reasons as outage",
-			existing: []types.Reason{prometheus, http},
-			incoming: []types.Reason{prometheus, http},
-			want:     nil,
-		},
-		{
-			name:     "probe has both matching and new reasons",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{prometheus, http},
-			want:     []types.Reason{http},
-		},
-		{
-			name:     "outage has no existing reasons",
-			existing: nil,
-			incoming: []types.Reason{prometheus, http},
-			want:     []types.Reason{prometheus, http},
-		},
-		{
-			name:     "probe has no reasons",
-			existing: []types.Reason{prometheus},
-			incoming: nil,
-			want:     nil,
-		},
-		{
-			name:     "probe has multiple reasons not in outage",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{http, systemd},
-			want:     []types.Reason{http, systemd},
-		},
+		{"initial report deduplicates identities", []types.Reason{first, changed}, []types.Reason{first}, 0},
+		{"different check and different type are new reasons", []types.Reason{second, third, second}, []types.Reason{first, second, third}, 1},
+		{"results-only changes and repeated reasons do not append", []types.Reason{changed, second, third}, []types.Reason{first, second, third}, 1},
 	}
-
-	for _, tt := range tests {
+	for index, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := newReasons(tt.existing, tt.incoming)
-			assert.Equal(t, tt.want, got)
+			now := firstReported.Add(time.Duration(index) * time.Minute)
+			status := singleStatusReport(types.StatusDown, tt.reasons...).Statuses[0]
+			require.NoError(t, processor.processSingleOutage(status, monitor, sub, now, logger))
+			require.Len(t, manager.CreatedOutages, 1)
+			if index == 0 {
+				created := manager.CreatedOutages[0]
+				created.Outage.Reasons = created.Reasons
+				manager.ActiveOutagesCreatedBy = []types.Outage{*created.Outage}
+			}
+			active := manager.ActiveOutagesCreatedBy[0]
+			if diff := cmp.Diff(tt.wantReasons, active.Reasons, testhelper.ReasonCompareOptions()); diff != "" {
+				t.Errorf("reason history mismatch (-want +got):\n%s", diff)
+			}
+			require.Len(t, active.Reasons, len(tt.wantReasons))
+			assert.Equal(t, firstReported, active.Reasons[0].CreatedAt)
+			for _, reason := range active.Reasons[1:] {
+				assert.Equal(t, firstReported.Add(time.Minute), reason.CreatedAt)
+			}
+			assert.Equal(t, tt.wantCalls, appendCalls)
+			assert.Empty(t, manager.UpdatedOutages)
+			assert.False(t, active.EndTime.Valid)
 		})
 	}
+
+	t.Run("append failure is returned without resolving the outage", func(t *testing.T) {
+		appendErr := errors.New("could not save reason")
+		manager.AppendReasonsFn = func(uint, []types.Reason, string) error { return appendErr }
+		newReason := types.Reason{Type: types.CheckTypeSystemd, Check: "monitor.service"}
+		status := singleStatusReport(types.StatusDown, newReason).Statuses[0]
+		err := processor.processSingleOutage(status, monitor, sub, firstReported.Add(3*time.Minute), logger)
+		require.ErrorIs(t, err, appendErr)
+		assert.Empty(t, manager.UpdatedOutages)
+	})
 }
 
 type resolvedOutage struct {

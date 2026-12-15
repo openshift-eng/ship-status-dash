@@ -3,6 +3,7 @@ package outage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -354,6 +355,58 @@ func TestOutageManager_UpdateOutage(t *testing.T) {
 			assert.Equal(t, "test-user", logs[1].User)
 		})
 	}
+}
+
+func TestOutageManager_AppendReasons(t *testing.T) {
+	db := setupTestDB(t)
+	manager := &DBOutageManager{db: db}
+	start := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
+	active := types.Outage{
+		ComponentName:    "component",
+		SubComponentName: "sub-component",
+		Severity:         types.SeverityDown,
+		Description:      "Monitor detected outage",
+		StartTime:        start,
+		DiscoveredFrom:   "component-monitor",
+		CreatedBy:        "test-monitor",
+	}
+	first := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	first.CreatedAt = start
+	late := types.Reason{Type: types.CheckTypeHTTP, Check: "readiness", Results: "unavailable"}
+	late.CreatedAt = start.Add(2 * time.Minute)
+	early := types.Reason{Type: types.CheckTypePrometheus, Check: "up == 0", Results: "no healthy targets"}
+	early.CreatedAt = start.Add(time.Minute)
+	changed := first
+	changed.Results = "unavailable"
+	changed.CreatedAt = late.CreatedAt
+
+	const monitor = "test-monitor"
+	require.NoError(t, manager.CreateOutage(&active, []types.Reason{first}, monitor, ""))
+	require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{late, changed, early, late}, monitor))
+	require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{changed, early}, monitor))
+
+	got, err := manager.GetOutageByID(active.ComponentName, active.SubComponentName, active.ID)
+	require.NoError(t, err)
+	assert.False(t, got.EndTime.Valid)
+	assert.Equal(t, active.Description, got.Description)
+	require.Len(t, got.Reasons, 3)
+	for index, want := range []types.Reason{first, early, late} {
+		assert.Equal(t, want.Check, got.Reasons[index].Check)
+		assert.Equal(t, want.Results, got.Reasons[index].Results)
+		assert.True(t, want.CreatedAt.Equal(got.Reasons[index].CreatedAt))
+	}
+
+	logs, err := manager.GetOutageAuditLogs(active.ID)
+	require.NoError(t, err)
+	require.Len(t, logs, 2)
+	assert.Equal(t, string(types.Update), logs[0].Operation)
+	assert.Equal(t, monitor, logs[0].User)
+	var before, after types.Outage
+	require.NoError(t, json.Unmarshal(logs[0].Old, &before))
+	require.NoError(t, json.Unmarshal(logs[0].New, &after))
+	require.Len(t, before.Reasons, 1)
+	assert.Equal(t, first.Check, before.Reasons[0].Check)
+	assert.Empty(t, cmp.Diff(got.Reasons, after.Reasons, testhelper.ReasonCompareOptions()))
 }
 
 func TestOutageManager_GetOutageAuditLogs(t *testing.T) {

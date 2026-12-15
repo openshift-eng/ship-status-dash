@@ -177,7 +177,7 @@ func (o *Outage) before(db *gorm.DB) error {
 	}
 
 	var old Outage
-	if err := db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&old, o.ID).Error; err != nil {
+	if err := db.Preload("Reasons", OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&old, o.ID).Error; err != nil {
 		return err
 	}
 
@@ -216,7 +216,7 @@ func (o *Outage) after(db *gorm.DB, operation OperationType) error {
 	var newTriageJSON []byte
 	if operation != Delete {
 		var fresh Outage
-		if err := db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&fresh, o.ID).Error; err != nil {
+		if err := db.Preload("Reasons", OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&fresh, o.ID).Error; err != nil {
 			return fmt.Errorf("failed to reload outage for audit: %w", err)
 		}
 		normalizeOutageTimesUTC(&fresh)
@@ -286,6 +286,32 @@ type Reason struct {
 	// Links are accepted on component-monitor reports and copied onto the outage
 	// as outage_links. They are not stored on the reasons table.
 	Links []ReportedLink `json:"links,omitempty" gorm:"-"`
+}
+
+// OrderReasons loads reasons oldest first, with insertion order breaking timestamp ties.
+func OrderReasons(db *gorm.DB) *gorm.DB {
+	return db.Order("created_at ASC, id ASC")
+}
+
+// NewReasons returns the first incoming reason for each Type and Check not already present.
+func NewReasons(existing, incoming []Reason) []Reason {
+	type identity struct {
+		checkType CheckType
+		check     string
+	}
+	seen := make(map[identity]struct{}, len(existing)+len(incoming))
+	for _, reason := range existing {
+		seen[identity{reason.Type, reason.Check}] = struct{}{}
+	}
+	var added []Reason
+	for _, reason := range incoming {
+		key := identity{reason.Type, reason.Check}
+		if _, found := seen[key]; !found {
+			seen[key] = struct{}{}
+			added = append(added, reason)
+		}
+	}
+	return added
 }
 
 // ComponentReportPing represents a ping report from a component monitor.
