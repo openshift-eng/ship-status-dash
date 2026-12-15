@@ -16,6 +16,7 @@ import (
 	"ship-status-dash/pkg/types"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -389,12 +390,11 @@ func TestOutageManager_AppendReasons(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.EndTime.Valid)
 	assert.Equal(t, active.Description, got.Description)
-	require.Len(t, got.Reasons, 3)
-	for index, want := range []types.Reason{first, early, late} {
-		assert.Equal(t, want.Check, got.Reasons[index].Check)
-		assert.Equal(t, want.Results, got.Reasons[index].Results)
-		assert.True(t, want.CreatedAt.Equal(got.Reasons[index].CreatedAt))
+	wantReasons := []types.Reason{first, early, late}
+	for index := range wantReasons {
+		wantReasons[index].OutageID = active.ID
 	}
+	assert.Empty(t, cmp.Diff(wantReasons, got.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "stored reasons mismatch (-want +got)")
 
 	logs, err := manager.GetOutageAuditLogs(active.ID)
 	require.NoError(t, err)
@@ -407,6 +407,22 @@ func TestOutageManager_AppendReasons(t *testing.T) {
 	require.Len(t, before.Reasons, 1)
 	assert.Equal(t, first.Check, before.Reasons[0].Check)
 	assert.Empty(t, cmp.Diff(got.Reasons, after.Reasons, testhelper.ReasonCompareOptions()))
+
+	t.Run("resolved outage ignores stale append", func(t *testing.T) {
+		end := sql.NullTime{Time: start.Add(3 * time.Minute), Valid: true}
+		got.EndTime = end
+		require.NoError(t, manager.UpdateOutage(got, monitor))
+		newReason := types.Reason{Type: types.CheckTypeSystemd, Check: "monitor.service", Results: "inactive"}
+		require.NoError(t, manager.AppendReasons(active.ID, []types.Reason{newReason}, monitor))
+
+		resolved, err := manager.GetOutageByID(active.ComponentName, active.SubComponentName, active.ID)
+		require.NoError(t, err)
+		assert.Equal(t, end, resolved.EndTime)
+		assert.Empty(t, cmp.Diff(wantReasons, resolved.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "resolved reasons mismatch (-want +got)")
+		logs, err := manager.GetOutageAuditLogs(active.ID)
+		require.NoError(t, err)
+		assert.Len(t, logs, 3, "a stale append should not add an audit entry")
+	})
 }
 
 func TestOutageManager_GetOutageAuditLogs(t *testing.T) {

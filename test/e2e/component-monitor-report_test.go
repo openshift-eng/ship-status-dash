@@ -3,8 +3,10 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,7 +144,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			deleteOutage(t, client, "Prow", "Hook", foundOutage.ID)
 		})
 
-		t.Run("POST reports append new reasons without duplicating the active outage", func(t *testing.T) {
+		t.Run("concurrent POST reports append the same new reason only once", func(t *testing.T) {
 			reportPayload := types.ComponentMonitorReportRequest{
 				ComponentMonitor: "app-ci-component-monitor",
 				Statuses: []types.ComponentMonitorReportComponentStatus{
@@ -187,15 +189,23 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 
 			newReason := types.Reason{Type: types.CheckTypePrometheus, Check: "hook_queue_depth > 100", Results: "Queue is backed up"}
 			changed := types.Reason{Type: originalReason.Type, Check: originalReason.Check, Results: "Still unhealthy"}
+			start := make(chan struct{})
+			var reports sync.WaitGroup
 			for _, reasons := range [][]types.Reason{{newReason, newReason}, {changed, newReason}} {
 				reportPayload.Statuses[0].Reasons = reasons
 				payloadBytes, err := json.Marshal(reportPayload)
 				require.NoError(t, err)
-				response, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
-				require.NoError(t, err)
-				response.Body.Close()
-				require.Equal(t, http.StatusOK, response.StatusCode)
+				reports.Go(func() {
+					<-start
+					response, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
+					if assert.NoError(t, err) {
+						response.Body.Close()
+						assert.Equal(t, http.StatusOK, response.StatusCode)
+					}
+				})
 			}
+			close(start)
+			reports.Wait()
 
 			// Verify no duplicate was created
 			outages2 := getOutages(t, client, "Prow", "Hook")
@@ -213,6 +223,17 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			assert.Equal(t, originalReason, updated.Reasons[0])
 			assert.Equal(t, newReason.Check, updated.Reasons[1].Check)
 			assert.True(t, updated.Reasons[1].CreatedAt.After(originalReason.CreatedAt))
+
+			auditLogsURL := fmt.Sprintf("/api/components/prow/hook/outages/%d/audit-logs", updated.ID)
+			response, err := client.Get(auditLogsURL, false)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			var logs []types.OutageAuditLog
+			require.NoError(t, json.NewDecoder(response.Body).Decode(&logs))
+			require.Len(t, logs, 2, "concurrent reports should create only one append audit entry")
+			assert.Equal(t, string(types.Update), logs[0].Operation)
+			assert.Equal(t, string(types.Create), logs[1].Operation)
 		})
 
 		t.Run("POST report with Healthy status auto-resolves outage when auto_resolve is true", func(t *testing.T) {

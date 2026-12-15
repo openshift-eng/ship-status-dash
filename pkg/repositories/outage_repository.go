@@ -223,7 +223,8 @@ func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, sub
 	return activeOutages, err
 }
 
-// AppendReasons locks the outage while checking identities and uses the outage update hooks to audit the append.
+// AppendReasons locks an outage before checking that it's still active and deduplicating reasons.
+// GORM saves only the supplied has-many reason rows without removing existing rows, and the outage update hooks audit the append.
 func (r *gormOutageRepository) AppendReasons(outageID uint, reasons []types.Reason, user string) error {
 	if len(reasons) == 0 {
 		return nil
@@ -232,6 +233,9 @@ func (r *gormOutageRepository) AppendReasons(outageID uint, reasons []types.Reas
 		var outage types.Outage
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Reasons").First(&outage, outageID).Error; err != nil {
 			return err
+		}
+		if outage.EndTime.Valid {
+			return nil
 		}
 		outage.Reasons = types.NewReasons(outage.Reasons, reasons)
 		if len(outage.Reasons) == 0 {

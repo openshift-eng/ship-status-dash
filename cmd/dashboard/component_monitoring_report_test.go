@@ -1401,7 +1401,7 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 	}
 }
 
-func TestComponentMonitorReportProcessor_SingleOutageReasonHistory(t *testing.T) {
+func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *testing.T) {
 	const monitor = "test-monitor"
 	manager := &outage.MockOutageManager{}
 	processor := &ComponentMonitorReportProcessor{outageManager: manager}

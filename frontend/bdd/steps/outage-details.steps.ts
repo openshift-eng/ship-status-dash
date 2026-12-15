@@ -82,10 +82,11 @@ Then(
     const times = page.getByText('First Reported', { exact: true }).locator('..').locator('time')
     await expect(times).toHaveCount(2)
     for (const [index, timestamp] of [first, second].entries()) {
+      const time = times.nth(index)
       const displayed = await page.evaluate((value) => new Date(value).toLocaleString(), timestamp)
-      await expect(times.nth(index)).toBeVisible()
-      await expect(times.nth(index)).toHaveAttribute('datetime', timestamp)
-      await expect(times.nth(index)).toContainText(displayed)
+      await expect(time).toBeVisible()
+      await expect(time).toHaveAttribute('datetime', timestamp)
+      await expect(time).toContainText(displayed)
     }
   },
 )
