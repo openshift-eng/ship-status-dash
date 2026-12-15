@@ -7,11 +7,16 @@
   "dependentRequired": {
     "analysis_status": ["controller_verdict"]
   },
+  "dependentSchemas": {
+    "analysis_status": {
+      "properties": { "controller_verdict": { "const": "Rejected" } }
+    }
+  },
   "properties": {
     "payload_url": { "type": "string", "minLength": 1 },
     "analysis_url": { "type": "string" },
     "finished_at": { "type": "string", "minLength": 1 },
-    "controller_verdict": { "type": "string", "enum": ["Rejected"] },
+    "controller_verdict": { "type": "string", "enum": ["Accepted", "Rejected", "Failed"] },
     "analysis_status": { "type": "string", "enum": ["Pending"] },
     "qualifiers": {
       "type": "array",
