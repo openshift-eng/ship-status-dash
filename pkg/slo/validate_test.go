@@ -21,6 +21,7 @@ func TestValidateDetails(t *testing.T) {
 		name    string
 		kind    string
 		version int
+		outcome string
 		details []byte
 		wantErr string
 	}{
@@ -156,10 +157,151 @@ func TestValidateDetails(t *testing.T) {
 			details: []byte(`{"payload_url":"https://example.test","jobs":[{"name":"e2e","url":"https://prow.example/job","state":"failure","note_ids":["missing"]}]}`),
 			wantErr: "does not match a shared cause",
 		},
+		{
+			name:    "rejected awaiting analysis",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`),
+		},
+		{
+			name:    "pending verdict without analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
+			wantErr: "controller_verdict on a Pending row requires analysis_status",
+		},
+		{
+			name:    "analysis status without verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "analysis_status requires controller_verdict",
+		},
+		{
+			name:    "accepted verdict awaiting analysis",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Accepted","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "analysis_status requires controller_verdict Rejected",
+		},
+		{
+			name:    "failed verdict awaiting analysis",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Failed","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "analysis_status requires controller_verdict Rejected",
+		},
+		{
+			name:    "accepted verdict on pending row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Accepted","jobs":[]}`),
+			wantErr: "controller_verdict on a Pending row must be Rejected",
+		},
+		{
+			name:    "failed verdict on pending row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Failed","jobs":[]}`),
+			wantErr: "controller_verdict on a Pending row must be Rejected",
+		},
+		{
+			name:    "unknown verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Ready","jobs":[]}`),
+			wantErr: "controller_verdict must be Accepted, Rejected, or Failed",
+		},
+		{
+			name:    "unknown analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Done","jobs":[]}`),
+			wantErr: "analysis_status must be Pending",
+		},
+		{
+			name:    "null verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":null,"analysis_status":"Pending","jobs":[]}`),
+			wantErr: "controller_verdict must be Accepted, Rejected, or Failed when present",
+		},
+		{
+			name:    "empty verdict",
+			kind:    payloadv1.Kind,
+			version: 1,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"","jobs":[]}`),
+			wantErr: "controller_verdict must be Accepted, Rejected, or Failed when present",
+		},
+		{
+			name:    "null analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":null,"jobs":[]}`),
+			wantErr: "analysis_status must be Pending when present",
+		},
+		{
+			name:    "empty analysis status",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomePending,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"","jobs":[]}`),
+			wantErr: "analysis_status must be Pending when present",
+		},
+		{
+			name:    "verdict kept on completed row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeRejected,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
+		},
+		{
+			name:    "accepted verdict on completed row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeAccepted,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Accepted","jobs":[]}`),
+		},
+		{
+			name:    "failed verdict on completed row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeRejected,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Failed","jobs":[]}`),
+		},
+		{
+			name:    "rejected verdict on force-accepted row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeAccepted,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","jobs":[]}`),
+		},
+		{
+			name:    "analysis status on completed row",
+			kind:    payloadv1.Kind,
+			version: 1,
+			outcome: payloadv1.OutcomeRejected,
+			details: []byte(`{"payload_url":"https://example.test","controller_verdict":"Rejected","analysis_status":"Pending","jobs":[]}`),
+			wantErr: "analysis_status requires outcome Pending",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateDetails(tt.kind, tt.version, tt.details)
+			outcome := tt.outcome
+			if outcome == "" {
+				outcome = payloadv1.OutcomeRejected
+			}
+			err := ValidateDetails(tt.kind, tt.version, outcome, tt.details)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

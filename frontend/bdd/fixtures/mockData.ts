@@ -604,6 +604,97 @@ export const mockTRTPendingTeamSLO: TeamSLO = {
   ],
 }
 
+const minutesFromTRTOccurredAt = (minutes: number) =>
+  new Date(Date.parse(trtOccurredAt) + minutes * 60_000).toISOString()
+
+const inFlightPayload = (
+  id: number,
+  itemKey: string,
+  stream: string,
+  minutes: number,
+): SLOItem => ({
+  ...mockTRTPayloadItem,
+  id,
+  item_key: itemKey,
+  group_key: stream,
+  outcome: 'Pending',
+  occurred_at: minutesFromTRTOccurredAt(minutes),
+  details: { payload_url: `https://example.com/${itemKey}`, jobs: [] },
+  notes: '',
+  links: [],
+})
+
+const awaitingAnalysisPayload = (
+  id: number,
+  itemKey: string,
+  stream: string,
+  minutes: number,
+): SLOItem => ({
+  ...inFlightPayload(id, itemKey, stream, minutes),
+  details: {
+    payload_url: `https://example.com/${itemKey}`,
+    controller_verdict: 'Rejected',
+    analysis_status: 'Pending',
+    finished_at: minutesFromTRTOccurredAt(minutes + 5),
+    jobs: [
+      {
+        name: 'e2e-hypershift-conformance',
+        url: `https://example.com/${itemKey}/job`,
+        state: 'failure',
+      },
+    ],
+  },
+})
+
+const completedPayload = (
+  id: number,
+  itemKey: string,
+  stream: string,
+  minutes: number,
+  outcome: string,
+): SLOItem => ({
+  ...mockTRTPayloadItem,
+  id,
+  item_key: itemKey,
+  group_key: stream,
+  outcome,
+  occurred_at: minutesFromTRTOccurredAt(minutes),
+})
+
+export const mockTRTAwaitingAnalysisTeamSLO: TeamSLO = {
+  ...mockTRTTeamSLO,
+  workspace: {
+    kind: 'payload_streams',
+    schema_version: 1,
+    spec: {
+      window: '24h',
+      min_accepted: 1,
+      recent_payloads: 1,
+      streams: [
+        { release_controller: 'amd64', name: '5.2.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.2.0-0.ci' },
+        { release_controller: 'amd64', name: '5.1.0-0.nightly' },
+        { release_controller: 'amd64', name: '5.1.0-0.ci' },
+      ],
+    },
+  },
+  items: [
+    inFlightPayload(31, 'nightly-in-flight', '5.2.0-0.nightly', 1),
+    inFlightPayload(32, 'nightly-in-flight-older', '5.2.0-0.nightly', -30),
+    completedPayload(33, 'nightly-completed', '5.2.0-0.nightly', -60, 'Accepted'),
+    awaitingAnalysisPayload(34, 'nightly-awaiting-analysis', '5.2.0-0.nightly', -360),
+    completedPayload(35, 'nightly-completed-older', '5.2.0-0.nightly', -480, 'Rejected'),
+    awaitingAnalysisPayload(36, 'nightly-awaiting-stale', '5.2.0-0.nightly', -2400),
+    completedPayload(37, 'ci-finished-first', '5.2.0-0.ci', -10, 'Accepted'),
+    awaitingAnalysisPayload(38, 'ci-awaiting-analysis', '5.2.0-0.ci', -120),
+    inFlightPayload(39, 'superseded-in-flight', '5.1.0-0.nightly', -20),
+    awaitingAnalysisPayload(40, 'newer-awaiting-analysis', '5.1.0-0.nightly', -10),
+    // Equal timestamps: the higher ID shows first, matching sortNewestFirst in prune.go.
+    completedPayload(41, 'tie-completed', '5.1.0-0.ci', -90, 'Rejected'),
+    awaitingAnalysisPayload(42, 'tie-awaiting-analysis', '5.1.0-0.ci', -90),
+  ],
+}
+
 export const mockLongUnbrokenStreamName = 'nightlystream'.repeat(8)
 
 export const mockTRTResponsiveStreams = [

@@ -2159,7 +2159,7 @@ func (h *Handlers) PutSLOItemJSON(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if err := slo.ValidateDetails(req.Kind, req.SchemaVersion, req.Details); err != nil {
+	if err := slo.ValidateDetails(req.Kind, req.SchemaVersion, strings.TrimSpace(req.Outcome), req.Details); err != nil {
 		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}

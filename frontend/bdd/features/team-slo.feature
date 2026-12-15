@@ -82,7 +82,7 @@ Feature: Team SLO workspace
   Scenario: Pending payloads appear above completed history without analysis or a health verdict
     Given I am logged in as a TRT SLO owner
     When I open the TRT team SLO page with pending payloads
-    Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-rejected, nightly-states" in order
+    Then the "5.1.0-0.nightly" stream shows payloads "nightly-pending, nightly-states, nightly-rejected" in order
     And the "5.1.0-0.ci" stream shows payloads "ci-pending" in order
     And the "5.0.0-0.nightly" stream shows payloads "previous-nightly-completed" in order
     And the "5.0.0-0.ci" stream shows payloads "previous-ci-completed" in order
@@ -95,6 +95,18 @@ Feature: Team SLO workspace
     And the "ci-pending" payload shows no job verdict
     And the "ci-pending" payload facts panel spans the row with its clock aligned to the row status icon
     And I should see an Edit button for "nightly-rejected"
+
+  Scenario: Rejected payloads awaiting analysis stay visible beside the newest in-flight payload
+    Given I am logged in as a TRT SLO owner
+    When I open the TRT team SLO page with payloads awaiting analysis
+    Then the "5.2.0-0.nightly" stream shows payloads "nightly-in-flight, nightly-completed, nightly-awaiting-analysis, nightly-awaiting-stale" in order
+    And the "5.2.0-0.ci" stream shows payloads "ci-finished-first, ci-awaiting-analysis" in order
+    And the "5.1.0-0.nightly" stream shows payloads "newer-awaiting-analysis" in order
+    And the "5.1.0-0.ci" stream shows payloads "tie-awaiting-analysis, tie-completed" in order
+    And the "nightly-in-flight" payload has a neutral Pending phase and a release controller link
+    And the "nightly-awaiting-analysis" payload shows a Rejected analysis pending phase without an Edit button
+    And the "ci-awaiting-analysis" payload shows a Rejected analysis pending phase without an Edit button
+    And the "newer-awaiting-analysis" payload shows a Rejected analysis pending phase without an Edit button
 
   Scenario Outline: Pending jobs use a compact list at <width> pixels
     Given I am logged in as a TRT SLO owner

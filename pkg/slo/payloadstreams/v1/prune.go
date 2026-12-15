@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"slices"
 	"sort"
 	"time"
 
@@ -11,7 +10,8 @@ import (
 )
 
 // PruneIDs returns item IDs outside the configured window and display set.
-// The newest Accepted row for each watched stream is also kept.
+// The newest Accepted row and every row awaiting analysis for each watched
+// stream are also kept (rows awaiting analysis are always in the display set).
 // Rows for streams no longer in the watched list follow the global window only.
 func PruneIDs(now time.Time, settings Settings, items []types.SLOWorkspaceItem) []uint {
 	settings.resolveStreamDefaults()
@@ -52,7 +52,7 @@ func pruneStream(now, cutoff time.Time, recent int, items []types.SLOWorkspaceIt
 	sorted := append([]types.SLOWorkspaceItem(nil), items...)
 	sortNewestFirst(sorted)
 	keep := sets.New[uint]()
-	for _, item := range pendingThenRecentCompleted(sorted, recent) {
+	for _, item := range displayRows(sorted, recent) {
 		keep.Insert(item.ID)
 	}
 	for _, item := range sorted {
@@ -75,7 +75,8 @@ func pruneStream(now, cutoff time.Time, recent int, items []types.SLOWorkspaceIt
 	return drop
 }
 
-// DisplayItems returns the recent completed rows per watched stream, preceded by a newer pending row if present.
+// DisplayItems returns the recent completed rows and rows awaiting analysis per
+// watched stream, preceded by a newer in-flight pending row if present.
 func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLOWorkspaceItem {
 	byStream := map[string][]types.SLOWorkspaceItem{}
 	for _, item := range items {
@@ -85,7 +86,7 @@ func DisplayItems(settings Settings, items []types.SLOWorkspaceItem) []types.SLO
 	for _, stream := range settings.Streams {
 		rows := byStream[stream.Name]
 		sortNewestFirst(rows)
-		out = append(out, pendingThenRecentCompleted(rows, settings.RecentPayloads)...)
+		out = append(out, displayRows(rows, settings.RecentPayloads)...)
 	}
 	if out == nil {
 		out = []types.SLOWorkspaceItem{}
@@ -102,27 +103,36 @@ func sortNewestFirst(rows []types.SLOWorkspaceItem) {
 	})
 }
 
-func pendingThenRecentCompleted(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
-	firstCompleted := slices.IndexFunc(sorted, func(item types.SLOWorkspaceItem) bool {
-		return item.Outcome != OutcomePending
-	})
-	if firstCompleted < 0 {
-		firstCompleted = len(sorted)
+// displayRows returns, newest first, the newest in-flight Pending row (only
+// when it is strictly newer than every row with a controller verdict), then
+// every row awaiting analysis merged with the newest recent completed rows.
+// Rows awaiting analysis already have a verdict, so they never compete for the
+// in-flight slot, never use a completed slot, and are never hidden by recency.
+func displayRows(sorted []types.SLOWorkspaceItem, recent int) []types.SLOWorkspaceItem {
+	var inFlight, newestVerdict *types.SLOWorkspaceItem
+	var verdicts []types.SLOWorkspaceItem
+	completed := 0
+	for i := range sorted {
+		item := &sorted[i]
+		switch {
+		case AwaitingAnalysis(*item):
+			verdicts = append(verdicts, *item)
+		case item.Outcome == OutcomePending:
+			if inFlight == nil {
+				inFlight = item
+			}
+			continue
+		case completed < recent:
+			verdicts = append(verdicts, *item)
+			completed++
+		}
+		if newestVerdict == nil {
+			newestVerdict = item
+		}
 	}
 	var rows []types.SLOWorkspaceItem
-	if firstCompleted > 0 && (firstCompleted == len(sorted) || sorted[0].OccurredAt.After(sorted[firstCompleted].OccurredAt)) {
-		rows = append(rows, sorted[0])
+	if inFlight != nil && (newestVerdict == nil || inFlight.OccurredAt.After(newestVerdict.OccurredAt)) {
+		rows = append(rows, *inFlight)
 	}
-	completed := 0
-	for _, item := range sorted[firstCompleted:] {
-		if item.Outcome == OutcomePending {
-			continue
-		}
-		rows = append(rows, item)
-		completed++
-		if completed == recent {
-			break
-		}
-	}
-	return rows
+	return append(rows, verdicts...)
 }

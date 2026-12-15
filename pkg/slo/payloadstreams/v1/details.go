@@ -7,16 +7,24 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"ship-status-dash/pkg/types"
 )
 
 // PayloadDetails is the payload_streams schema version 1 document.
 type PayloadDetails struct {
-	PayloadURL   string             `json:"payload_url"`
-	AnalysisURL  string             `json:"analysis_url,omitempty"`
-	FinishedAt   string             `json:"finished_at,omitempty"`
-	Qualifiers   []PayloadQualifier `json:"qualifiers,omitempty"`
-	SharedCauses []SharedCause      `json:"shared_causes,omitempty"`
-	Jobs         []PayloadJob       `json:"jobs"`
+	PayloadURL  string `json:"payload_url"`
+	AnalysisURL string `json:"analysis_url,omitempty"`
+	FinishedAt  string `json:"finished_at,omitempty"`
+	// ControllerVerdict is the release controller's decision (Accepted, Rejected,
+	// or Failed) and may stay on a completed row. On a Pending row it must be
+	// Rejected and paired with AnalysisStatus, marking a payload the controller
+	// rejected while payload-agent analysis runs.
+	ControllerVerdict string             `json:"controller_verdict,omitempty"`
+	AnalysisStatus    string             `json:"analysis_status,omitempty"`
+	Qualifiers        []PayloadQualifier `json:"qualifiers,omitempty"`
+	SharedCauses      []SharedCause      `json:"shared_causes,omitempty"`
+	Jobs              []PayloadJob       `json:"jobs"`
 }
 
 // PayloadQualifier is one release-controller qualifier chip on a payload.
@@ -72,7 +80,30 @@ func DecodeDetails(details []byte) (PayloadDetails, error) {
 	if dec.More() {
 		return PayloadDetails{}, fmt.Errorf("invalid payload_streams v1 details: trailing data")
 	}
+	if err := rejectBlankOptionalEnums(details, doc); err != nil {
+		return PayloadDetails{}, err
+	}
 	return doc, nil
+}
+
+// rejectBlankOptionalEnums rejects null or empty controller_verdict and
+// analysis_status. Decoding into strings cannot tell those apart from omission,
+// and the schema only allows omission or the exact enum values.
+func rejectBlankOptionalEnums(details []byte, doc PayloadDetails) error {
+	var present struct {
+		ControllerVerdict json.RawMessage `json:"controller_verdict"`
+		AnalysisStatus    json.RawMessage `json:"analysis_status"`
+	}
+	if err := json.Unmarshal(details, &present); err != nil {
+		return fmt.Errorf("invalid payload_streams v1 details: %w", err)
+	}
+	if present.ControllerVerdict != nil && doc.ControllerVerdict == "" {
+		return fmt.Errorf("controller_verdict must be %s when present", controllerVerdictValues)
+	}
+	if present.AnalysisStatus != nil && doc.AnalysisStatus == "" {
+		return fmt.Errorf("analysis_status must be %s when present", AnalysisPending)
+	}
+	return nil
 }
 
 // Validate checks a decoded payload_streams v1 document.
@@ -89,6 +120,9 @@ func (d PayloadDetails) Validate() error {
 		return fmt.Errorf("jobs is required")
 	}
 	if err := validateQualifiers(d.Qualifiers); err != nil {
+		return err
+	}
+	if err := d.validateAnalysisPending(); err != nil {
 		return err
 	}
 	noteIDs := make(map[string]struct{}, len(d.SharedCauses))
@@ -158,6 +192,56 @@ const (
 	OutcomeRejected = "Rejected"
 )
 
+// VerdictFailed is the release controller phase for a payload that could not be
+// built or verified. Accepted and Rejected verdicts reuse the outcome constants.
+const VerdictFailed = "Failed"
+
+// AnalysisPending is the analysis_status for a payload-agent job that has not finished.
+const AnalysisPending string = "Pending"
+
+const controllerVerdictValues = "Accepted, Rejected, or Failed"
+
+// validControllerVerdict mirrors the terminal release controller phases. The
+// verdict is independent of the SLO outcome, which may differ after analysis.
+func validControllerVerdict(verdict string) bool {
+	switch verdict {
+	case OutcomeAccepted, OutcomeRejected, VerdictFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (d PayloadDetails) validateAnalysisPending() error {
+	if d.ControllerVerdict != "" && !validControllerVerdict(d.ControllerVerdict) {
+		return fmt.Errorf("controller_verdict must be %s", controllerVerdictValues)
+	}
+	if d.AnalysisStatus != "" && d.AnalysisStatus != AnalysisPending {
+		return fmt.Errorf("analysis_status must be %s", AnalysisPending)
+	}
+	if d.AnalysisStatus != "" && d.ControllerVerdict == "" {
+		return fmt.Errorf("analysis_status requires controller_verdict")
+	}
+	if d.AnalysisStatus != "" && d.ControllerVerdict != OutcomeRejected {
+		return fmt.Errorf("analysis_status requires controller_verdict %s", OutcomeRejected)
+	}
+	return nil
+}
+
+// AwaitingAnalysis reports whether a stored Pending row is a completed payload
+// the release controller rejected while its payload-agent job still runs.
+// These rows are not in-flight payloads, so the newest-pending rule does not apply.
+func AwaitingAnalysis(item types.SLOWorkspaceItem) bool {
+	if item.Outcome != OutcomePending || len(item.Details) == 0 {
+		return false
+	}
+	var doc PayloadDetails
+	if err := json.Unmarshal(item.Details, &doc); err != nil {
+		return false
+	}
+	return doc.ControllerVerdict == OutcomeRejected && doc.AnalysisStatus == AnalysisPending
+}
+
 const (
 	QualifierPassed   = "Passed"
 	QualifierFailed   = "Failed"
@@ -219,9 +303,35 @@ func validateQualifierURL(index int, raw string) error {
 
 // ValidateDetails decodes details and checks the payload_streams v1 document.
 func ValidateDetails(details []byte) error {
-	doc, err := DecodeDetails(details)
+	_, err := decodeAndValidate(details)
+	return err
+}
+
+// ValidateItem checks details together with the row outcome. A completed row
+// may keep any controller_verdict, but analysis_status is only for a Pending row
+// awaiting analysis, and a Pending row with a verdict must be a Rejected payload
+// awaiting analysis.
+func ValidateItem(outcome string, details []byte) error {
+	doc, err := decodeAndValidate(details)
 	if err != nil {
 		return err
 	}
-	return doc.Validate()
+	if doc.AnalysisStatus != "" && outcome != OutcomePending {
+		return fmt.Errorf("analysis_status requires outcome %s", OutcomePending)
+	}
+	if outcome == OutcomePending && doc.ControllerVerdict != "" && doc.ControllerVerdict != OutcomeRejected {
+		return fmt.Errorf("controller_verdict on a %s row must be %s", OutcomePending, OutcomeRejected)
+	}
+	if outcome == OutcomePending && doc.ControllerVerdict != "" && doc.AnalysisStatus == "" {
+		return fmt.Errorf("controller_verdict on a %s row requires analysis_status", OutcomePending)
+	}
+	return nil
+}
+
+func decodeAndValidate(details []byte) (PayloadDetails, error) {
+	doc, err := DecodeDetails(details)
+	if err != nil {
+		return PayloadDetails{}, err
+	}
+	return doc, doc.Validate()
 }
