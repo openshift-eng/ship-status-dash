@@ -239,7 +239,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			assert.Equal(t, string(types.Create), logs[1].Operation)
 		})
 
-		t.Run("POST report with Healthy status auto-resolves outage when auto_resolve is true", func(t *testing.T) {
+		t.Run("Healthy report auto-resolves outage and a recurring failure reopens it", func(t *testing.T) {
 			// Create an outage first
 			downReport := types.ComponentMonitorReportRequest{
 				ComponentMonitor: "app-ci-component-monitor",
@@ -277,6 +277,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 				}
 			}
 			require.NotNil(t, outage, "Outage should be created")
+			t.Cleanup(func() { deleteOutage(t, client, "Prow", "Hook", outage.ID) })
 			assert.False(t, outage.EndTime.Valid, "Outage should be active")
 
 			// Now report healthy status
@@ -323,6 +324,14 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			status := getStatus(t, client, "Prow", "Hook")
 			assert.NotNil(t, status.LastPingTime, "last_ping_time should be set after component monitor report")
 			assert.WithinDuration(t, reportSentTime, *status.LastPingTime, 5*time.Second, "last_ping_time should be within 5 seconds of when report was sent")
+
+			recurrence, err := client.PostWithBearerToken("/api/component-monitor/report", downBytes, componentMonitorSAToken)
+			require.NoError(t, err)
+			recurrence.Body.Close()
+			require.Equal(t, http.StatusOK, recurrence.StatusCode)
+			reopened := getOutage(t, client, "Prow", "Hook", outage.ID)
+			assert.False(t, reopened.EndTime.Valid, "the next unhealthy report should reopen the same outage")
+			assert.Equal(t, outage.Reasons, reopened.Reasons, "reopening should preserve the original reason history")
 		})
 
 		t.Run("POST report with Healthy status does not resolve when auto_resolve is false", func(t *testing.T) {

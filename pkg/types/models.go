@@ -77,6 +77,15 @@ const (
 	CheckTypeJira       CheckType = "jira"
 )
 
+func (checkType CheckType) Validate() error {
+	switch checkType {
+	case CheckTypePrometheus, CheckTypeHTTP, CheckTypeSystemd, CheckTypeJUnit, CheckTypeJira:
+		return nil
+	default:
+		return fmt.Errorf("invalid type %q", checkType)
+	}
+}
+
 // Outage represents a component outage with tracking information for incident management.
 type Outage struct {
 	gorm.Model

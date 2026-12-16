@@ -358,7 +358,7 @@ func TestOutageManager_UpdateOutage(t *testing.T) {
 	}
 }
 
-func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
+func TestOutageManager_AppendOutageEvidence(t *testing.T) {
 	const monitor string = "test-monitor"
 	start := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
 	incident := types.Outage{
@@ -391,14 +391,11 @@ func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
 		wantReasons []types.Reason
 		wantLinks   int
 		wantLogs    int
-		wantErr     error
 	}{
-		{"active outage appends distinct reasons and links", sql.NullTime{}, []types.Reason{late, changed, early, late}, links, []types.Reason{first, early, late}, 1, 2, nil},
-		{"active outage accepts a link without a new reason", sql.NullTime{}, []types.Reason{changed}, links, []types.Reason{first}, 1, 2, nil},
-		{"active outage with no new evidence needs no audit update", sql.NullTime{}, nil, nil, []types.Reason{first}, 0, 1, nil},
-		{"resolved outage rejects stale reasons and links", end, []types.Reason{late}, links, []types.Reason{first}, 0, 1, repositories.ErrOutageNotActive},
-		{"resolved outage rejects a stale link-only append", end, nil, links, []types.Reason{first}, 0, 1, repositories.ErrOutageNotActive},
-		{"resolved outage is detected without new evidence", end, nil, nil, []types.Reason{first}, 0, 1, repositories.ErrOutageNotActive},
+		{"active outage appends distinct reasons and links", sql.NullTime{}, []types.Reason{late, changed, early, late}, links, []types.Reason{first, early, late}, 1, 2},
+		{"active outage accepts a link without a new reason", sql.NullTime{}, []types.Reason{changed}, links, []types.Reason{first}, 1, 2},
+		{"active outage with no new evidence needs no audit update", sql.NullTime{}, nil, nil, []types.Reason{first}, 0, 1},
+		{"resolved outage appends evidence without changing its end time", end, []types.Reason{late}, links, []types.Reason{first, late}, 1, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -406,8 +403,8 @@ func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
 			initial := incident
 			initial.EndTime = tt.end
 			require.NoError(t, manager.CreateOutage(&initial, []types.Reason{first}, monitor, ""))
-			require.ErrorIs(t, manager.AppendEvidenceToActiveOutage(initial.ID, tt.reasons, tt.links, monitor), tt.wantErr)
-			require.ErrorIs(t, manager.AppendEvidenceToActiveOutage(initial.ID, tt.reasons, tt.links, monitor), tt.wantErr)
+			require.NoError(t, manager.AppendOutageEvidence(initial.ID, tt.reasons, tt.links, monitor))
+			require.NoError(t, manager.AppendOutageEvidence(initial.ID, tt.reasons, tt.links, monitor))
 
 			got, err := manager.GetOutageByID(initial.ComponentName, initial.SubComponentName, initial.ID)
 			require.NoError(t, err)
@@ -439,17 +436,19 @@ func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
 			assert.Equal(t, link.URL, after.Links[0].URL)
 		})
 	}
+}
 
-	t.Run("missing outage writes nothing", func(t *testing.T) {
-		db := setupTestDB(t)
-		manager := &DBOutageManager{db: db}
-		require.ErrorIs(t, manager.AppendEvidenceToActiveOutage(1, []types.Reason{first}, []types.OutageLink{link}, monitor), gorm.ErrRecordNotFound)
-		for _, model := range []any{&types.Reason{}, &types.OutageLink{}, &types.OutageAuditLog{}} {
-			var count int64
-			require.NoError(t, db.Model(model).Count(&count).Error)
-			assert.Zero(t, count, "unexpected rows in %T", model)
-		}
-	})
+func TestOutageManager_AppendOutageEvidence_MissingOutage(t *testing.T) {
+	db := setupTestDB(t)
+	manager := &DBOutageManager{db: db}
+	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	link := types.OutageLink{URL: "https://example.com/incident", LinkType: types.LinkTypeOther}
+	require.ErrorIs(t, manager.AppendOutageEvidence(1, []types.Reason{reason}, []types.OutageLink{link}, "test-monitor"), gorm.ErrRecordNotFound)
+	for _, model := range []any{&types.Reason{}, &types.OutageLink{}, &types.OutageAuditLog{}} {
+		var count int64
+		require.NoError(t, db.Model(model).Count(&count).Error)
+		assert.Zero(t, count, "unexpected rows in %T", model)
+	}
 }
 
 func TestOutageManager_GetOutageAuditLogs(t *testing.T) {
@@ -968,7 +967,7 @@ func TestOutageManager_AddOutageLink(t *testing.T) {
 	assert.Contains(t, msgs[1].Text, "https://example.com/rca")
 
 	firstURL, secondURL := "https://example.com/first", "https://example.com/second"
-	require.NoError(t, tm.manager.AppendEvidenceToActiveOutage(outage.ID, nil, []types.OutageLink{
+	require.NoError(t, tm.manager.AppendOutageEvidence(outage.ID, nil, []types.OutageLink{
 		{URL: firstURL, LinkType: types.LinkTypeOther},
 		{URL: secondURL, LinkType: types.LinkTypeOther},
 	}, "test-monitor"))

@@ -70,7 +70,7 @@ func (m *MockOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subCompo
 	return m.ActiveOutages, nil
 }
 
-func (m *MockOutageRepository) AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
+func (m *MockOutageRepository) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
 	return false, nil
 }
 

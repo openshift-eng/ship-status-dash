@@ -86,10 +86,8 @@ func (p *ComponentMonitorReportProcessor) ValidateRequest(req *types.ComponentMo
 		}
 
 		for index, reason := range status.Reasons {
-			switch reason.Type {
-			case types.CheckTypePrometheus, types.CheckTypeHTTP, types.CheckTypeSystemd, types.CheckTypeJUnit, types.CheckTypeJira:
-			default:
-				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: invalid type %q", status.ComponentSlug, status.SubComponentSlug, index, reason.Type))
+			if err := reason.Type.Validate(); err != nil {
+				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: %w", status.ComponentSlug, status.SubComponentSlug, index, err))
 			}
 			if strings.TrimSpace(reason.Check) == "" {
 				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: check must not be blank", status.ComponentSlug, status.SubComponentSlug, index))
@@ -208,12 +206,10 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 	if len(activeOutages) > 0 {
 		active := &activeOutages[0]
 		err := p.appendMonitorEvidence(active, reasons, monitorName, logger)
-		if !errors.Is(err, repositories.ErrOutageNotActive) {
-			if err != nil {
-				logger.WithFields(logrus.Fields{"outage_id": active.ID, "error": err}).Error("Failed to append evidence to active outage")
-			}
-			return err
+		if err != nil {
+			logger.WithFields(logrus.Fields{"outage_id": active.ID, "error": err}).Error("Failed to append evidence to active outage")
 		}
+		return err
 	}
 
 	return p.createOrReopenOutage(status, subComponent, now, severity, defaultMonitorOutageDescription, reasons, nil, monitorName, logger)
@@ -441,8 +437,11 @@ func linksFromReasons(reasons []types.Reason) []types.ReportedLink {
 func (p *ComponentMonitorReportProcessor) appendMonitorEvidence(active *types.Outage, reasons []types.Reason, monitorName string, logger *logrus.Entry) error {
 	added := types.NewReasons(active.Reasons, reasons)
 	links := newReportedLinks(active.ID, linksFromReasons(reasons), active.Links, logger)
-	if err := p.outageManager.AppendEvidenceToActiveOutage(active.ID, added, links, monitorName); err != nil {
-		return fmt.Errorf("%w to active outage %d: %w", errMonitorEvidenceAppend, active.ID, err)
+	if len(added) == 0 && len(links) == 0 {
+		return nil
+	}
+	if err := p.outageManager.AppendOutageEvidence(active.ID, added, links, monitorName); err != nil {
+		return fmt.Errorf("%w to outage %d: %w", errMonitorEvidenceAppend, active.ID, err)
 	}
 	return nil
 }

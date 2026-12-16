@@ -15,8 +15,6 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-var ErrOutageNotActive = errors.New("outage is no longer active")
-
 // OutageRepository defines the interface for outage and reason database operations.
 type OutageRepository interface {
 	CreateOutage(outage *types.Outage, user string) error
@@ -33,7 +31,7 @@ type OutageRepository interface {
 	GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error)
 	GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error)
 	FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error)
-	AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (linksAdded bool, err error)
+	AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (linksAdded bool, err error)
 
 	GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error)
 	GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error)
@@ -226,17 +224,13 @@ func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, sub
 	return activeOutages, err
 }
 
-// AppendEvidenceToActiveOutage returns ErrOutageNotActive if the outage is resolved under the row lock.
 // GORM appends the supplied has-many rows, and the outage update hooks audit both associations.
-func (r *gormOutageRepository) AppendEvidenceToActiveOutage(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
+func (r *gormOutageRepository) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
 	var linksAdded bool
 	err := r.db.WithContext(context.WithValue(context.Background(), types.CurrentUserKey, user)).Transaction(func(tx *gorm.DB) error {
 		var outage types.Outage
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Reasons").Preload("Links").First(&outage, outageID).Error; err != nil {
 			return err
-		}
-		if outage.EndTime.Valid {
-			return ErrOutageNotActive
 		}
 		outage.Reasons = types.NewReasons(outage.Reasons, reasons)
 		seen := sets.New[string]()
