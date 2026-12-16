@@ -69,7 +69,6 @@ func (p *JUnitProber) checkIDReason(reasons []types.Reason) types.Reason {
 			combined.Links = append(combined.Links, link)
 		}
 	}
-	// Outage descriptions render as Markdown, so each job's evidence is its own paragraph.
 	combined.Results = strings.Join(results, "\n\n")
 	return combined
 }
@@ -182,7 +181,7 @@ func (p *JUnitProber) failureSignatureReason(job string, runs []junitRunEval) (t
 		if run.job != job {
 			label = fmt.Sprintf("%s/%s", run.job, run.buildID)
 		}
-		summaries = append(summaries, fmt.Sprintf("%s: %s; %s", label, formatJunitBuildSummary(run.total, run.failed, run.artifactSig, p.settings.ArtifactPath), p.spyglassViewURL(run.job, run.buildID)))
+		summaries = append(summaries, p.runSummary(run, label))
 		if !junitEvalUnhealthy(run.total, run.failed, run.artifactSig) {
 			continue
 		}
@@ -208,8 +207,8 @@ func (p *JUnitProber) failureSignatureReason(job string, runs []junitRunEval) (t
 		}
 	}
 	return p.jobReason(job, fmt.Sprintf(
-		"junit: %d of the last %d run(s) share the same failure pattern: %s (threshold %d) — %s",
-		highestCount, len(runs), formatJunitSignatureShort(highestSig, p.settings.ArtifactPath), threshold, strings.Join(summaries, " | "),
+		"%d of the last %d run(s) share the same failure pattern (threshold %d).\n\n**Failure pattern:** %s\n\n**Recent runs:**\n\n%s",
+		highestCount, len(runs), threshold, junitMarkdownText.Replace(formatJunitSignatureShort(highestSig, p.settings.ArtifactPath)), strings.Join(summaries, "\n"),
 	), links), true
 }
 
@@ -218,28 +217,23 @@ func (p *JUnitProber) probeJunitForBuildID(ctx context.Context, job, buildID str
 	if err != nil {
 		return ProbeResult{}, err
 	}
-	if artifactSig != "" {
-		if p.unscoredArtifact(artifactSig) {
-			return ProbeResult{}, fmt.Errorf("no junit runs scored for %s on build %s", p.settings.ArtifactPath, buildID)
-		}
-		if artifactSig == junitSignatureMissingJUnit {
-			return p.makeMissingJUnitResult(job, buildID), nil
-		}
+	if p.unscoredArtifact(artifactSig) {
+		return ProbeResult{}, fmt.Errorf("no junit runs scored for %s on build %s", p.settings.ArtifactPath, buildID)
 	}
-	return p.makeStatusFromAggregates(job, buildID, total, failed), nil
-}
-
-func (p *JUnitProber) makeMissingJUnitResult(job, buildID string) ProbeResult {
+	if !junitEvalUnhealthy(total, failed, artifactSig) {
+		return p.healthyResult(), nil
+	}
+	summary := formatJunitBuildSummary(total, failed, artifactSig, p.settings.ArtifactPath)
 	return ProbeResult{
 		ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
 			ComponentSlug:    p.componentSlug,
 			SubComponentSlug: p.subComponentSlug,
 			Status:           p.severity.ToStatus(),
 			Reasons: []types.Reason{
-				p.jobReason(job, fmt.Sprintf("build %s: missing %s; %s", buildID, p.settings.ArtifactPath, p.spyglassViewURL(job, buildID)), p.evidenceLinks(job, buildID)),
+				p.jobReason(job, fmt.Sprintf("%s: %s", p.buildLink(job, buildID, "build "+buildID), junitMarkdownText.Replace(summary)), p.evidenceLinks(job, buildID)),
 			},
 		},
-	}
+	}, nil
 }
 
 // junitFailureSignature is a key for the same failure "reason" across runs. Only call when junitUnhealthy.
@@ -290,35 +284,5 @@ func formatJunitBuildSummary(total int, failed []string, artifactSig, artifactPa
 		return fmt.Sprintf("all %d tests passed", total)
 	default:
 		return fmt.Sprintf("%d/%d tests failed: %s", len(failed), total, strings.Join(failed, ", "))
-	}
-}
-
-func (p *JUnitProber) makeStatusFromAggregates(job, buildID string, total int, failed []string) ProbeResult {
-	var status types.Status
-	var reasons []types.Reason
-	spyglass := p.spyglassViewURL(job, buildID)
-	switch {
-	case total == 0:
-		status = p.severity.ToStatus()
-		reasons = []types.Reason{
-			p.jobReason(job, fmt.Sprintf("build %s: zero tests found; %s", buildID, spyglass), p.evidenceLinks(job, buildID)),
-		}
-	case len(failed) == 0:
-		status = types.StatusHealthy
-		// Omit Reasons for Healthy — mergeStatuses strips them in the report anyway.
-		reasons = nil
-	default:
-		status = p.severity.ToStatus()
-		reasons = []types.Reason{
-			p.jobReason(job, fmt.Sprintf("build %s: %d/%d tests failed: %s; %s", buildID, len(failed), total, strings.Join(failed, ", "), spyglass), p.evidenceLinks(job, buildID)),
-		}
-	}
-	return ProbeResult{
-		ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
-			ComponentSlug:    p.componentSlug,
-			SubComponentSlug: p.subComponentSlug,
-			Status:           status,
-			Reasons:          reasons,
-		},
 	}
 }

@@ -145,7 +145,7 @@ func (p *JUnitProber) consecutiveStreakReason(check string, runs []junitRunEval)
 	if len(streak) < threshold {
 		return types.Reason{}, false
 	}
-	return p.leaseFailureReason(check, streak, fmt.Sprintf("cloud-account: %s: %d consecutive failure(s) (threshold %d): %%s", check, len(streak), threshold)), true
+	return p.leaseFailureReason(check, streak, fmt.Sprintf("%d consecutive failure(s) (threshold %d).", len(streak), threshold)), true
 }
 
 func (p *JUnitProber) latestGroupFailureReason(check string, runs []junitRunEval, threshold int) (types.Reason, bool) {
@@ -161,20 +161,20 @@ func (p *JUnitProber) latestGroupFailureReason(check string, runs []junitRunEval
 		return types.Reason{}, false
 	}
 	return p.leaseFailureReason(check, failed, fmt.Sprintf(
-		"cloud-account: %s: %d failure(s) in the latest %s (threshold %d): %%s",
-		check, len(failed), shortDuration(p.settings.LatestRunGroupWindow), threshold,
+		"%d failure(s) in the latest %s (threshold %d).",
+		len(failed), shortDuration(p.settings.LatestRunGroupWindow), threshold,
 	)), true
 }
 
-func (p *JUnitProber) leaseFailureReason(check string, runs []junitRunEval, format string) types.Reason {
-	parts := make([]string, 0, len(runs))
+func (p *JUnitProber) leaseFailureReason(check string, runs []junitRunEval, summary string) types.Reason {
+	summaries := make([]string, 0, len(runs))
 	for _, run := range runs {
-		parts = append(parts, fmt.Sprintf("%s/%s (%s) %s", run.job, run.buildID, strings.Join(run.failed, ", "), p.spyglassViewURL(run.job, run.buildID)))
+		summaries = append(summaries, p.runSummary(run, run.job+"/"+run.buildID))
 	}
 	return types.Reason{
 		Type:    types.CheckTypeJUnit,
 		Check:   check,
-		Results: fmt.Sprintf(format, strings.Join(parts, "; ")),
+		Results: junitDescription("Cloud account: "+check, summary) + "\n\n**Failed runs:**\n\n" + strings.Join(summaries, "\n"),
 	}
 }
 

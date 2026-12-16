@@ -161,9 +161,8 @@ func (r *SlackReporter) formatOutageMessage(outage *types.Outage, component *typ
 	parts = append(parts, "")
 	parts = append(parts, fmt.Sprintf("Severity: `%s`", outage.Severity))
 	if outage.Description != "" {
-		description := truncateString(outage.Description)
 		parts = append(parts, "Description:")
-		parts = append(parts, formatQuoteBlock(description))
+		parts = append(parts, formatQuoteBlock(slackOutageDescription(outage.Description)))
 	}
 	parts = append(parts, fmt.Sprintf("Started: `%s`", outage.StartTime.Format(time.RFC3339)))
 	parts = append(parts, fmt.Sprintf("Created by: `%s`", outage.CreatedBy))
@@ -223,9 +222,8 @@ func (r *SlackReporter) formatUpdateMessage(outage *types.Outage, oldOutage *typ
 	}
 
 	if oldOutage.Description != outage.Description {
-		description := truncateString(outage.Description)
 		changes = append(changes, "Description updated:")
-		changes = append(changes, formatQuoteBlock(description))
+		changes = append(changes, formatQuoteBlock(slackOutageDescription(outage.Description)))
 	}
 
 	if len(outage.TriageNotes) > len(oldOutage.TriageNotes) {

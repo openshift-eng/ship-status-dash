@@ -103,6 +103,8 @@ Finished builds are cached in memory by job and build id. If a job cannot be rea
 
 When `group_by` is `job`, the sub-component is unhealthy if any job is unhealthy. When `group_by` is `lease-resource-prefix`, runs in a key are ordered by `started.json`. Without `latest_run_group_window`, the streak is the newest failures until a pass, and the key is unhealthy when that streak is at least Y. With the window, the key is unhealthy when the cohort contains at least Y failures. Each such key is its own reason. Set `monitoring.outage_per_reason: true` on the dashboard sub-component so each key opens its own outage.
 
+JUnit outage descriptions show a Markdown section for each affected job or cloud account. Repeated failures show the run count and threshold, the shared failure pattern when grouped by job, and a list of builds with links to Prow. Slack notifications convert outage descriptions to Slack formatting and prioritize intact Prow links over long failure details when shortening the preview.
+
 `max_age` and `latest_run_group_window` stack. `max_age` is measured from now and runs first. `latest_run_group_window` is measured from the newest surviving run in the group and runs second.
 
 For one job the prober takes up to `history_runs` finished builds, drops any whose `started.json` is older than `max_age`, groups what remains, then applies the window inside each group.

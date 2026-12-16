@@ -1,10 +1,38 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { expect } from '@playwright/test'
 import { createBdd } from 'playwright-bdd'
 
-import { setupApiMocks } from '../fixtures/apiMocks'
+import { json, PUBLIC, setupApiMocks } from '../fixtures/apiMocks'
+import { mockActiveOutage } from '../fixtures/mockData'
 import { OutageDetailsPage } from '../pages/OutageDetailsPage'
 
 const { Given, When, Then } = createBdd()
+
+Given('I open a repeated-failure outage reported by the JUnit monitor', async ({ page }) => {
+  // The Go JUnit test owns this fixture so the browser checks the producer's output.
+  const description = readFileSync(
+    resolve(
+      __dirname,
+      '../../../cmd/component-monitor/junit/testdata/history-outage-description.md',
+    ),
+    'utf8',
+  )
+  await setupApiMocks(page)
+  await page.route(`${PUBLIC}/api/components/boskos-hypershift/aws/outages/12743`, (route) =>
+    json(route, {
+      ...mockActiveOutage,
+      ID: 12743,
+      component_name: 'Boskos-Hypershift',
+      sub_component_name: 'AWS',
+      description,
+    }),
+  )
+  const outagePage = new OutageDetailsPage(page)
+  await outagePage.goto('boskos-hypershift', 'aws', 12743)
+  await outagePage.header.waitFor()
+})
 
 Given(
   'I navigate to outage {int} for {string} as a guest',
@@ -123,6 +151,17 @@ Then('I should see rendered bold text {string}', async ({ page }, text: string) 
     page.locator('[data-testid="markdown-content"] strong', { hasText: text }),
   ).toBeVisible()
 })
+
+Then(
+  'I should see {int} rendered list items containing {string}',
+  async ({ page }, count: number, text: string) => {
+    const items = page
+      .getByTestId('markdown-content')
+      .getByRole('listitem')
+      .filter({ hasText: text })
+    await expect(items).toHaveCount(count)
+  },
+)
 
 Then('I should see rendered inline code {string}', async ({ page }, text: string) => {
   const inlineCode = page.locator('[data-testid="markdown-content"] :not(pre) > code', {

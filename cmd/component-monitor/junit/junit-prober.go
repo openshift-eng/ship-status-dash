@@ -223,7 +223,7 @@ func (p *JUnitProber) checkBuildStaleness(ctx context.Context, job, buildID stri
 				SubComponentSlug: p.subComponentSlug,
 				Status:           p.severity.ToStatus(),
 				Reasons: []types.Reason{
-					p.jobReason(job, fmt.Sprintf("latest build %s started %s ago (max age %s)", buildID, age.Round(time.Minute), p.maxAge), p.evidenceLinks(job, buildID)),
+					p.jobReason(job, fmt.Sprintf("latest %s started %s ago (max age %s).", p.buildLink(job, buildID, "build "+buildID), age.Round(time.Minute), p.maxAge), p.evidenceLinks(job, buildID)),
 				},
 			},
 		}, nil
@@ -243,7 +243,7 @@ func (p *JUnitProber) isBuildFinished(ctx context.Context, job, buildID string) 
 }
 
 func (p *JUnitProber) spyglassViewURL(job, buildID string) string {
-	return fmt.Sprintf("%s/view/gs/%s/logs/%s/%s", types.JUnitDefaultProwSpyglassBase, p.bucket, job, buildID)
+	return fmt.Sprintf("%s/view/gs/%s/logs/%s/%s", types.JUnitDefaultProwSpyglassBase, url.PathEscape(p.bucket), url.PathEscape(job), url.PathEscape(buildID))
 }
 
 // evidenceLinks reports the Prow build behind a failing job so a check-id outage keeps a link to
@@ -257,13 +257,16 @@ func (p *JUnitProber) evidenceLinks(job, buildID string) []types.ReportedLink {
 }
 
 // jobReason builds the reason for one failing job. Reason.Check is the outage identity: the
-// configured check ID, or the job name without one. With a check ID the job name is named in
-// Results, since several jobs can share that outage.
+// configured check ID, or the job name without one.
 func (p *JUnitProber) jobReason(job, results string, links []types.ReportedLink) types.Reason {
-	reason := types.Reason{Type: types.CheckTypeJUnit, Check: job, Results: results, Links: links}
+	reason := types.Reason{
+		Type:    types.CheckTypeJUnit,
+		Check:   job,
+		Results: junitDescription(job, results),
+		Links:   links,
+	}
 	if p.settings.CheckID != "" {
 		reason.Check = p.settings.CheckID
-		reason.Results = fmt.Sprintf("%s: %s", job, results)
 	}
 	return reason
 }
@@ -275,11 +278,10 @@ func (p *JUnitProber) lastSuccessScanLimit() int {
 	return defaultLastSuccessScanLimit
 }
 
-// enrichStaleResult appends a Spyglass link for the stale build and, when possible,
-// a link to the most recent successful finished run among recent history.
+// enrichStaleResult adds the outcome of the search for a recent successful run.
 func (p *JUnitProber) enrichStaleResult(ctx context.Context, job string, stale *ProbeResult, staleBuildID string) {
-	parts := []string{stale.Reasons[0].Results, p.spyglassViewURL(job, staleBuildID)}
 	lastID, err := p.findLastSuccessfulBuild(ctx, job, staleBuildID)
+	var lastSuccess string
 	if err != nil {
 		logrus.WithError(err).WithFields(logrus.Fields{
 			"component":     p.componentSlug,
@@ -287,13 +289,13 @@ func (p *JUnitProber) enrichStaleResult(ctx context.Context, job string, stale *
 			"job":           job,
 			"stale_build":   staleBuildID,
 		}).Warn("failed to find last successful junit run for stale enrichment")
-		parts = append(parts, "last success lookup failed")
+		lastSuccess = "last success lookup failed"
 	} else if lastID == "" {
-		parts = append(parts, "no recent successful run found")
+		lastSuccess = "no recent successful run found"
 	} else {
-		parts = append(parts, fmt.Sprintf("last success: %s %s", lastID, p.spyglassViewURL(job, lastID)))
+		lastSuccess = p.buildLink(job, lastID, "build "+lastID)
 	}
-	stale.Reasons[0].Results = strings.Join(parts, "; ")
+	stale.Reasons[0].Results += "\n\n**Last success:** " + lastSuccess
 }
 
 // findLastSuccessfulBuild returns the newest finished build (excluding staleBuildID)
