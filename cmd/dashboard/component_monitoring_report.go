@@ -27,6 +27,8 @@ const (
 	flapWindow = 1 * time.Hour
 )
 
+var errMonitorEvidenceAppend = errors.New("append monitor evidence")
+
 // ComponentMonitorReportProcessor handles the business logic for processing component monitor reports.
 type ComponentMonitorReportProcessor struct {
 	outageManager outage.OutageManager
@@ -106,6 +108,7 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 		"status_count":      len(req.Statuses),
 	})
 
+	var processingErrors []error
 	for _, status := range req.Statuses {
 		statusLogger := logger.WithFields(logrus.Fields{
 			"component":     status.ComponentSlug,
@@ -116,19 +119,22 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 		component := p.configManager.Get().GetComponentBySlug(status.ComponentSlug)
 		if component == nil {
 			// This should never happen, since the request validation should have caught this.
-			return fmt.Errorf("component not found: %s", status.ComponentSlug)
+			processingErrors = append(processingErrors, fmt.Errorf("component not found: %s", status.ComponentSlug))
+			break
 		}
 
 		subComponent := component.GetSubComponentBySlug(status.SubComponentSlug)
 		if subComponent == nil {
 			// This should never happen, since the request validation should have caught this.
-			return fmt.Errorf("sub-component not found: %s/%s", status.ComponentSlug, status.SubComponentSlug)
+			processingErrors = append(processingErrors, fmt.Errorf("sub-component not found: %s/%s", status.ComponentSlug, status.SubComponentSlug))
+			break
 		}
 
 		now := time.Now()
 		if err := p.pingRepo.UpsertComponentReportPing(status.ComponentSlug, status.SubComponentSlug, now); err != nil {
 			statusLogger.WithField("error", err).Error("Failed to upsert component report ping")
-			return err
+			processingErrors = append(processingErrors, err)
+			break
 		}
 
 		// Any report, healthy or not, proves the monitor is reporting again.
@@ -141,11 +147,14 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 			err = p.processSingleOutage(status, req.ComponentMonitor, subComponent, now, statusLogger)
 		}
 		if err != nil {
-			return err
+			processingErrors = append(processingErrors, err)
+			if !errors.Is(err, errMonitorEvidenceAppend) {
+				break
+			}
 		}
 	}
 
-	return nil
+	return errors.Join(processingErrors...)
 }
 
 func monitorOutageDescription(results string) string {
@@ -203,7 +212,7 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 			if err != nil {
 				logger.WithFields(logrus.Fields{"outage_id": active.ID, "error": err}).Error("Failed to append evidence to active outage")
 			}
-			return nil
+			return err
 		}
 	}
 
@@ -433,7 +442,7 @@ func (p *ComponentMonitorReportProcessor) appendMonitorEvidence(active *types.Ou
 	added := types.NewReasons(active.Reasons, reasons)
 	links := newReportedLinks(active.ID, linksFromReasons(reasons), active.Links, logger)
 	if err := p.outageManager.AppendEvidenceToActiveOutage(active.ID, added, links, monitorName); err != nil {
-		return fmt.Errorf("append evidence to active outage %d: %w", active.ID, err)
+		return fmt.Errorf("%w to active outage %d: %w", errMonitorEvidenceAppend, active.ID, err)
 	}
 	return nil
 }

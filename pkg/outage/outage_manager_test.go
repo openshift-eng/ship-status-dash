@@ -359,7 +359,7 @@ func TestOutageManager_UpdateOutage(t *testing.T) {
 }
 
 func TestOutageManager_AppendEvidenceToActiveOutage(t *testing.T) {
-	const monitor = "test-monitor"
+	const monitor string = "test-monitor"
 	start := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
 	incident := types.Outage{
 		ComponentName:    "component",
