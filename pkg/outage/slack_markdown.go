@@ -13,6 +13,7 @@ const maxLinkedSlackDescriptionLength = 1000
 
 var (
 	slackMarkdownHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+`)
+	slackMarkdownFence   = regexp.MustCompile(`^ {0,3}(` + "`{3,}" + `|~{3,})(.*)$`)
 	slackMarkdownEscape  = regexp.MustCompile(`\\([[:punct:]])`)
 	slackMarkdownInline  = regexp.MustCompile(`\\[[:punct:]]|` + "`[^`]+`" +
 		`|\[((?:\\[[:punct:]]|[^\\\]])+)\]\((?:<(https?://[^\s<>|]+)>|(https?://(?:[^()\s<>|]|\([^()\s<>|]*\))+))\)` +
@@ -34,14 +35,12 @@ type slackPreviewLine struct {
 }
 
 func slackOutageDescription(description string) string {
-	var lines []slackPreviewLine
-	var full []string
+	lines := slackMarkdownLines(description)
+	full := make([]string, 0, len(lines))
 	limit := maxTruncateLength
-	for line := range strings.SplitSeq(strings.TrimRight(description, "\r\n"), "\n") {
-		converted := slackMarkdownLine(strings.TrimSuffix(line, "\r"))
-		lines = append(lines, converted)
-		full = append(full, converted.full)
-		if converted.linkPrefix != "" {
+	for _, line := range lines {
+		full = append(full, line.full)
+		if line.linkPrefix != "" {
 			limit = maxLinkedSlackDescriptionLength
 		}
 	}
@@ -51,6 +50,7 @@ func slackOutageDescription(description string) string {
 
 	const ellipsis = "..."
 	remaining := limit - len(ellipsis)
+	// Reserve space for complete links before spending the budget on other text.
 	for index := range lines {
 		line := &lines[index]
 		if line.linkPrefix != "" && len(line.linkPrefix)+1 <= remaining {
@@ -58,6 +58,7 @@ func slackOutageDescription(description string) string {
 			remaining -= len(line.preview) + 1
 		}
 	}
+	// Fit as many whole lines as possible, including the rest of reserved lines.
 	for index := range lines {
 		line := &lines[index]
 		if line.linkPrefix != "" && !line.shown {
@@ -73,6 +74,7 @@ func slackOutageDescription(description string) string {
 		}
 	}
 	clippedLine := -1
+	// Use any leftover space to clip one line without splitting a formatting token.
 	for index := range lines {
 		line := &lines[index]
 		if line.preview == line.full || (line.linkPrefix != "" && !line.shown) {
@@ -93,11 +95,15 @@ func slackOutageDescription(description string) string {
 	omitted := false
 	for index, line := range lines {
 		if line.shown {
-			preview = append(preview, line.preview)
+			if strings.TrimSpace(line.preview) != "" {
+				preview = append(preview, line.preview)
+			} else if len(preview) > 0 && preview[len(preview)-1] != "" {
+				preview = append(preview, "")
+			}
 		}
 		omitted = omitted || (index != clippedLine && line.preview != line.full)
 	}
-	text := strings.Trim(strings.Join(preview, "\n"), "\n")
+	text := strings.TrimRight(strings.Join(preview, "\n"), "\n")
 	if !omitted {
 		return text
 	}
@@ -105,6 +111,39 @@ func slackOutageDescription(description string) string {
 		return ellipsis
 	}
 	return text + "\n" + ellipsis
+}
+
+func slackMarkdownLines(description string) []slackPreviewLine {
+	var lines []slackPreviewLine
+	var fence string
+	var code strings.Builder
+	for line := range strings.SplitSeq(strings.TrimRight(description, "\r\n"), "\n") {
+		source := strings.TrimSuffix(line, "\r")
+		match := slackMarkdownFence.FindStringSubmatch(source)
+		if fence == "" {
+			if match == nil || (match[1][0] == '`' && strings.ContainsRune(match[2], '`')) {
+				lines = append(lines, slackMarkdownLine(source))
+				continue
+			}
+			fence = match[1]
+			code.WriteString("```\n")
+			continue
+		}
+		if match != nil && strings.HasPrefix(match[1], fence) && strings.TrimSpace(match[2]) == "" {
+			code.WriteString("```")
+			lines = append(lines, slackPreviewLine{full: code.String()})
+			code.Reset()
+			fence = ""
+			continue
+		}
+		code.WriteString(slackutilsx.EscapeMessage(source))
+		code.WriteByte('\n')
+	}
+	if fence != "" {
+		code.WriteString("```")
+		lines = append(lines, slackPreviewLine{full: code.String()})
+	}
+	return lines
 }
 
 func slackMarkdownLine(source string) slackPreviewLine {

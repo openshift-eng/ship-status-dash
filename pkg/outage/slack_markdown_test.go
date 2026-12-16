@@ -29,6 +29,31 @@ func TestSlackOutageDescription(t *testing.T) {
 			description: "[Runbook](https://example.test/wiki/(CI)?a=1&b=2) | `**debug**` | &lt;!here&gt; <#123> & \\* \\\\",
 			want:        "<https://example.test/wiki/(CI)?a=1&amp;b=2|Runbook> | `**debug**` | &lt;!here&gt; &lt;#123&gt; &amp; * \\",
 		},
+		{
+			name:        "backtick fence preserves code and internal blank lines",
+			description: "```sh\nfoo *bar* baz\n\n\n## [debug](https://example.test) <&>\n```\n**Next**",
+			want:        "```\nfoo *bar* baz\n\n\n## [debug](https://example.test) &lt;&amp;&gt;\n```\n*Next*",
+		},
+		{
+			name:        "tilde fence requires a matching closing fence",
+			description: "~~~~\n~~~\n**literal**\n~~~~~\n**Next**",
+			want:        "```\n~~~\n**literal**\n```\n*Next*",
+		},
+		{
+			name:        "unclosed fence is closed at the end",
+			description: "```\n**literal**",
+			want:        "```\n**literal**\n```",
+		},
+		{
+			name:        "clipping skips a code block that will not fit",
+			description: "**Before**\n```\n[debug](https://example.test)\n" + strings.Repeat("x", maxTruncateLength) + "\n```\n**After**",
+			want:        "*Before*\n*After*\n...",
+		},
+		{
+			name:        "clipping collapses blank lines around omitted text",
+			description: "### Job\n\n**" + strings.Repeat("x", maxLinkedSlackDescriptionLength) + "**\n \t\n\n**Recent runs:**\n- [build](https://prow.example.test/build/200)",
+			want:        "*Job*\n\n*Recent runs:*\n- <https://prow.example.test/build/200|build>\n...",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
