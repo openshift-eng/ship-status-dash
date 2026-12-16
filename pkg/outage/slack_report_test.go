@@ -326,7 +326,7 @@ func TestSlackReporter_JUnitDescription(t *testing.T) {
 		t.Errorf("update message is missing the converted description:\n%s", message)
 	}
 
-	longHistory := string(fixture) + "- [build 198](<" + prow + "/" + strings.Repeat("1", maxJUnitSlackDescriptionLength) + ">): 2/4 tests failed\n"
+	longHistory := string(fixture) + "- [build 198](<" + prow + "/" + strings.Repeat("1", maxLinkedSlackDescriptionLength) + ">): 2/4 tests failed\n"
 	if diff := cmp.Diff(want+"\n...", slackOutageDescription(longHistory)); diff != "" {
 		t.Errorf("truncated description (-want +got):\n%s", diff)
 	}
