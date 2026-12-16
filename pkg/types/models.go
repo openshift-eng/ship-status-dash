@@ -187,7 +187,7 @@ func (o *Outage) before(db *gorm.DB) error {
 	}
 
 	var old Outage
-	if err := db.Preload("Reasons", OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&old, o.ID).Error; err != nil {
+	if err := db.Scopes(PreloadOutageDetails).First(&old, o.ID).Error; err != nil {
 		return err
 	}
 
@@ -226,7 +226,7 @@ func (o *Outage) after(db *gorm.DB, operation OperationType) error {
 	var newTriageJSON []byte
 	if operation != Delete {
 		var fresh Outage
-		if err := db.Preload("Reasons", OrderReasons).Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&fresh, o.ID).Error; err != nil {
+		if err := db.Scopes(PreloadOutageDetails).First(&fresh, o.ID).Error; err != nil {
 			return fmt.Errorf("failed to reload outage for audit: %w", err)
 		}
 		normalizeOutageTimesUTC(&fresh)
@@ -298,9 +298,16 @@ type Reason struct {
 	Links []ReportedLink `json:"links,omitempty" gorm:"-"`
 }
 
-// OrderReasons loads reasons oldest first, with insertion order breaking timestamp ties.
-func OrderReasons(db *gorm.DB) *gorm.DB {
-	return db.Order("created_at ASC, id ASC")
+// PreloadReasons loads reasons oldest first, with insertion order breaking timestamp ties.
+func PreloadReasons(db *gorm.DB) *gorm.DB {
+	return db.Preload("Reasons", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC, id ASC") })
+}
+
+// PreloadOutageDetails loads the associations used by outage details and audit snapshots.
+func PreloadOutageDetails(db *gorm.DB) *gorm.DB {
+	return db.Scopes(PreloadReasons).Preload("SlackThreads").
+		Preload("TriageNotes", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC, id ASC") }).
+		Preload("Links").Preload("Relationships")
 }
 
 // NewReasons returns the first incoming reason for each Type and Check not already present.

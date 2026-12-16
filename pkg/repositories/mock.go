@@ -70,8 +70,8 @@ func (m *MockOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subCompo
 	return m.ActiveOutages, nil
 }
 
-func (m *MockOutageRepository) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) (bool, error) {
-	return false, nil
+func (m *MockOutageRepository) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error {
+	return nil
 }
 
 // FindReopenableOutage simulates the SQL join by filtering RecentlyClosedOutages on

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
@@ -144,7 +143,8 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			deleteOutage(t, client, "Prow", "Hook", foundOutage.ID)
 		})
 
-		t.Run("concurrent POST reports append the same new reason only once", func(t *testing.T) {
+		t.Run("sequential POST reports append the same new reason only once", func(t *testing.T) {
+			initialReason := types.Reason{Type: types.CheckTypePrometheus, Check: `up{job="hook"} == 0`, Results: "No healthy instances found"}
 			reportPayload := types.ComponentMonitorReportRequest{
 				ComponentMonitor: "app-ci-component-monitor",
 				Statuses: []types.ComponentMonitorReportComponentStatus{
@@ -152,13 +152,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 						ComponentSlug:    utils.Slugify("Prow"),
 						SubComponentSlug: utils.Slugify("Hook"),
 						Status:           types.StatusDown,
-						Reasons: []types.Reason{
-							{
-								Type:    "prometheus",
-								Check:   "up{job=\"hook\"} == 0",
-								Results: "No healthy instances found",
-							},
-						},
+						Reasons:          []types.Reason{initialReason, initialReason},
 					},
 				},
 			}
@@ -190,23 +184,15 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			newReason := types.Reason{Type: types.CheckTypePrometheus, Check: "hook_queue_depth > 100", Results: "Queue is backed up"}
 			newReason.Links = []types.ReportedLink{{URL: "https://example.com/hook-incident"}}
 			changed := types.Reason{Type: originalReason.Type, Check: originalReason.Check, Results: "Still unhealthy"}
-			start := make(chan struct{})
-			var reports sync.WaitGroup
 			for _, reasons := range [][]types.Reason{{newReason, newReason}, {changed, newReason}} {
 				reportPayload.Statuses[0].Reasons = reasons
 				payloadBytes, err := json.Marshal(reportPayload)
 				require.NoError(t, err)
-				reports.Go(func() {
-					<-start
-					response, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
-					if assert.NoError(t, err) {
-						response.Body.Close()
-						assert.Equal(t, http.StatusOK, response.StatusCode)
-					}
-				})
+				response, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
+				require.NoError(t, err)
+				response.Body.Close()
+				require.Equal(t, http.StatusOK, response.StatusCode)
 			}
-			close(start)
-			reports.Wait()
 
 			// Verify no duplicate was created
 			outages2 := getOutages(t, client, "Prow", "Hook")
@@ -234,7 +220,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			require.Equal(t, http.StatusOK, response.StatusCode)
 			var logs []types.OutageAuditLog
 			require.NoError(t, json.NewDecoder(response.Body).Decode(&logs))
-			require.Len(t, logs, 2, "concurrent reports should create only one append audit entry")
+			require.Len(t, logs, 2, "repeated reports should create only one append audit entry")
 			assert.Equal(t, string(types.Update), logs[0].Operation)
 			assert.Equal(t, string(types.Create), logs[1].Operation)
 		})

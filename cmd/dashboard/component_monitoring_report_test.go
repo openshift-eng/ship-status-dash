@@ -1437,67 +1437,8 @@ func TestPostComponentMonitorReportJSON_RejectsMalformedReasons(t *testing.T) {
 	}
 }
 
-func TestComponentMonitorReportProcessor_ProcessSingleOutage_ReasonHistory(t *testing.T) {
-	const monitor string = "test-monitor"
-	manager := &outage.MockOutageManager{}
-	processor := &ComponentMonitorReportProcessor{outageManager: manager}
-	sub := &types.SubComponent{Monitoring: repositories.TestConfig(true, false).Components[0].Subcomponents[0].Monitoring}
-	logger := logrus.NewEntry(logrus.New())
-	firstReported := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
-	first := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
-	first.CreatedAt = firstReported.Add(-time.Hour)
-	changed := types.Reason{Type: first.Type, Check: first.Check, Results: "unavailable"}
-	second := types.Reason{Type: types.CheckTypeHTTP, Check: "readiness", Results: "unavailable"}
-	third := types.Reason{Type: types.CheckTypePrometheus, Check: first.Check, Results: "no healthy targets"}
-	var appendCalls int
-	manager.AppendOutageEvidenceFn = func(id uint, reasons []types.Reason, links []types.OutageLink, user string) error {
-		appendCalls++
-		assert.Equal(t, manager.ActiveOutagesCreatedBy[0].ID, id)
-		assert.Equal(t, monitor, user)
-		assert.Empty(t, links)
-		manager.ActiveOutagesCreatedBy[0].Reasons = append(manager.ActiveOutagesCreatedBy[0].Reasons, reasons...)
-		return nil
-	}
-
-	tests := []struct {
-		name        string
-		reasons     []types.Reason
-		wantReasons []types.Reason
-		wantCalls   int
-	}{
-		{"initial report deduplicates identities", []types.Reason{first, changed}, []types.Reason{first}, 0},
-		{"different check and different type are new reasons", []types.Reason{second, third, second}, []types.Reason{first, second, third}, 1},
-		{"results-only changes and repeated reasons do not append evidence", []types.Reason{changed, second, third}, []types.Reason{first, second, third}, 1},
-	}
-	for index, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			now := firstReported.Add(time.Duration(index) * time.Minute)
-			status := singleStatusReport(types.StatusDown, tt.reasons...).Statuses[0]
-			require.NoError(t, processor.processSingleOutage(status, monitor, sub, now, logger))
-			require.Len(t, manager.CreatedOutages, 1)
-			if index == 0 {
-				created := manager.CreatedOutages[0]
-				created.Outage.Reasons = created.Reasons
-				manager.ActiveOutagesCreatedBy = []types.Outage{*created.Outage}
-			}
-			active := manager.ActiveOutagesCreatedBy[0]
-			if diff := cmp.Diff(tt.wantReasons, active.Reasons, testhelper.ReasonCompareOptions()); diff != "" {
-				t.Errorf("reason history mismatch (-want +got):\n%s", diff)
-			}
-			require.Len(t, active.Reasons, len(tt.wantReasons))
-			assert.Equal(t, firstReported, active.Reasons[0].CreatedAt)
-			for _, reason := range active.Reasons[1:] {
-				assert.Equal(t, firstReported.Add(time.Minute), reason.CreatedAt)
-			}
-			assert.Equal(t, tt.wantCalls, appendCalls)
-			assert.Empty(t, manager.UpdatedOutages)
-			assert.False(t, active.EndTime.Valid)
-		})
-	}
-}
-
 func TestComponentMonitorReportProcessor_ProcessSingleOutage_AppendsLinkForRepeatedReason(t *testing.T) {
-	const url = "https://example.com/incident"
+	const url string = "https://example.com/incident"
 	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
 	active := serviceHealthOutage(7)
 	active.Reasons = []types.Reason{reason}

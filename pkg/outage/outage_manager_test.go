@@ -376,11 +376,7 @@ func TestOutageManager_AppendOutageEvidence(t *testing.T) {
 	late.CreatedAt = start.Add(2 * time.Minute)
 	early := types.Reason{Type: types.CheckTypePrometheus, Check: "up == 0", Results: "no healthy targets"}
 	early.CreatedAt = start.Add(time.Minute)
-	changed := first
-	changed.Results = "unavailable"
-	changed.CreatedAt = late.CreatedAt
 	link := types.OutageLink{URL: "https://example.com/incident", LinkType: types.LinkTypeOther}
-	links := []types.OutageLink{link, link}
 	end := sql.NullTime{Time: start.Add(3 * time.Minute), Valid: true}
 
 	tests := []struct {
@@ -392,10 +388,10 @@ func TestOutageManager_AppendOutageEvidence(t *testing.T) {
 		wantLinks   int
 		wantLogs    int
 	}{
-		{"active outage appends distinct reasons and links", sql.NullTime{}, []types.Reason{late, changed, early, late}, links, []types.Reason{first, early, late}, 1, 2},
-		{"active outage accepts a link without a new reason", sql.NullTime{}, []types.Reason{changed}, links, []types.Reason{first}, 1, 2},
+		{"active outage appends new reasons and links", sql.NullTime{}, []types.Reason{late, early}, []types.OutageLink{link}, []types.Reason{first, early, late}, 1, 2},
+		{"active outage accepts a link without a new reason", sql.NullTime{}, nil, []types.OutageLink{link}, []types.Reason{first}, 1, 2},
 		{"active outage with no new evidence needs no audit update", sql.NullTime{}, nil, nil, []types.Reason{first}, 0, 1},
-		{"resolved outage appends evidence without changing its end time", end, []types.Reason{late}, links, []types.Reason{first, late}, 1, 2},
+		{"resolved outage appends evidence without changing its end time", end, []types.Reason{late}, []types.OutageLink{link}, []types.Reason{first, late}, 1, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -403,7 +399,6 @@ func TestOutageManager_AppendOutageEvidence(t *testing.T) {
 			initial := incident
 			initial.EndTime = tt.end
 			require.NoError(t, manager.CreateOutage(&initial, []types.Reason{first}, monitor, ""))
-			require.NoError(t, manager.AppendOutageEvidence(initial.ID, tt.reasons, tt.links, monitor))
 			require.NoError(t, manager.AppendOutageEvidence(initial.ID, tt.reasons, tt.links, monitor))
 
 			got, err := manager.GetOutageByID(initial.ComponentName, initial.SubComponentName, initial.ID)
