@@ -25,12 +25,12 @@ import (
 
 func TestDashboardAPIMetrics(t *testing.T) {
 	t.Setenv("SKIP_AUTH", "")
-	registry := prometheus.NewRegistry()
-	metrics := newDashboardMetrics(registry)
 	cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
-	server := NewServer(cfg, logrus.New(), "*", nil, nil, &outage.MockOutageManager{}, &repositories.MockComponentPingRepository{}, nil, nil, nil)
-	server.metrics = metrics
-	handler := server.setupRoutes()
+	newHandler := func(metrics *dashboardMetrics) http.Handler {
+		return NewServer(cfg, logrus.New(), "*", nil, nil, &outage.MockOutageManager{}, &repositories.MockComponentPingRepository{}, nil, nil, nil, metrics).setupRoutes()
+	}
+	metrics := newDashboardMetrics(prometheus.NewRegistry())
+	handler := newHandler(metrics)
 	for _, tc := range []struct{ method, path, label, statusClass string }{
 		{http.MethodGet, "/api/status/private-id?key=not-a-label", "/api/status/{componentName}", "4xx"},
 		{http.MethodPost, "/api/component-monitor/report", "/api/component-monitor/report", "4xx"},
@@ -46,11 +46,27 @@ func TestDashboardAPIMetrics(t *testing.T) {
 			metric := &dto.Metric{}
 			require.NoError(t, metrics.requests.WithLabelValues(tc.label, method, tc.statusClass).Write(metric))
 			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+			histogram, ok := metrics.requestTime.WithLabelValues(tc.label, method, tc.statusClass).(prometheus.Histogram)
+			require.True(t, ok)
+			require.NoError(t, histogram.Write(metric))
+			require.EqualValues(t, 1, metric.GetHistogram().GetSampleCount())
 		})
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	require.NotContains(t, recorder.Body.String(), "ship_dashboard_http_requests_total")
+
+	t.Run("non-API requests emit no HTTP metrics", func(t *testing.T) {
+		registry := prometheus.NewRegistry()
+		handler := newHandler(newDashboardMetrics(registry))
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
+		require.Equal(t, http.StatusOK, recorder.Code)
+		families, err := registry.Gather()
+		require.NoError(t, err)
+		require.Len(t, families, 1)
+		require.Equal(t, "ship_dashboard_report_entries_total", families[0].GetName())
+	})
 }
 
 func TestReportPersistenceMetrics(t *testing.T) {
@@ -79,8 +95,7 @@ func TestReportPersistenceMetrics(t *testing.T) {
 				return nil
 			}}
 			cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
-			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil)
-			handler.monitorReportProcessor.metrics = metrics
+			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil, metrics)
 			report := singleStatusReport(types.StatusDown, types.Reason{Type: types.CheckTypeHTTP, Check: "health"})
 			if tc.failPingWrite {
 				pings.UpsertError = errors.New("ping failed")
@@ -123,7 +138,7 @@ func TestReportFreshnessUsesDurableSnapshots(t *testing.T) {
 			if loadErr != nil {
 				return nil, loadErr
 			}
-			return repositories.ListPersistedReportPings(ctx, db)
+			return pings.ListPersistedReportPings(ctx)
 		})
 		registry := prometheus.NewRegistry()
 		registry.MustRegister(freshness)

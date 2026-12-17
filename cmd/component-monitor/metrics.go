@@ -7,8 +7,11 @@ import (
 )
 
 const (
-	outcomeTimeout  = "timeout"
-	outcomeCanceled = "canceled"
+	outcomeHealthy        string = "healthy"
+	outcomeUnhealthy      string = "unhealthy"
+	outcomeExecutionError string = "execution_error"
+	outcomeTimeout        string = "timeout"
+	outcomeCanceled       string = "canceled"
 )
 
 type monitorMetrics struct {

@@ -1419,7 +1419,7 @@ func TestPostComponentMonitorReportJSON_RejectsMalformedReasons(t *testing.T) {
 			manager := &outage.MockOutageManager{}
 			pings := &repositories.MockComponentPingRepository{}
 			cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
-			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil)
+			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil, nil)
 			valid := singleStatusReport(types.StatusDown, types.Reason{Type: types.CheckTypeHTTP, Check: "health"})
 			malformed := singleStatusReport(types.StatusDown, tt.reason)
 			valid.Statuses = append(valid.Statuses, malformed.Statuses...)
@@ -1490,7 +1490,7 @@ func TestComponentMonitorReportProcessor_Process_ContinuesAfterAppendFailures(t 
 		},
 	}
 	pingRepo := &repositories.MockComponentPingRepository{}
-	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logrus.New())
+	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logrus.New(), nil)
 
 	err := processor.Process(report)
 	require.ErrorIs(t, err, firstErr)
@@ -1679,7 +1679,7 @@ func TestComponentMonitorReportProcessor_ResolvesAbsentReportOutages(t *testing.
 				},
 			}
 
-			processor := NewComponentMonitorReportProcessor(m, pingRepo, config.CreateTestConfigManager(tt.config), logger)
+			processor := NewComponentMonitorReportProcessor(m, pingRepo, config.CreateTestConfigManager(tt.config), logger, nil)
 			require.NoError(t, processor.Process(tt.request))
 
 			if diff := cmp.Diff(tt.wantResolved, resolved); diff != "" {
@@ -1721,7 +1721,7 @@ func TestComponentMonitorReportProcessor_ResolvesAbsentReportOutageDuringChecker
 		<-checkerDone
 	})
 
-	processor := NewComponentMonitorReportProcessor(m, pingRepo, configManager, logger)
+	processor := NewComponentMonitorReportProcessor(m, pingRepo, configManager, logger, nil)
 	require.NoError(t, processor.Process(singleStatusReport(types.StatusHealthy, types.Reason{Type: types.CheckTypePrometheus})))
 
 	require.Len(t, m.UpdatedOutages, 1)

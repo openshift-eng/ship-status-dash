@@ -12,13 +12,20 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// Serve starts an HTTP metrics listener that stops when ctx is canceled.
+// An empty address disables the listener; bind errors are returned synchronously.
 func Serve(ctx context.Context, address string, registry *prometheus.Registry, log *logrus.Logger) error {
+	_, err := startMetricsServer(ctx, address, registry, log)
+	return err
+}
+
+func startMetricsServer(ctx context.Context, address string, registry *prometheus.Registry, log *logrus.Logger) (net.Addr, error) {
 	if address == "" {
-		return nil
+		return nil, nil
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	server := &http.Server{Handler: metricsHandler(registry), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
 	go func() {
@@ -32,7 +39,7 @@ func Serve(ctx context.Context, address string, registry *prometheus.Registry, l
 			log.WithError(err).Error("Metrics listener stopped")
 		}
 	}()
-	return nil
+	return listener.Addr(), nil
 }
 
 func metricsHandler(registry *prometheus.Registry) http.Handler {

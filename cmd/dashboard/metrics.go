@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	reportPersisted = "persisted"
-	reportSkipped   = "skipped"
-	reportFailed    = "failed"
+	reportPersisted  string = "persisted"
+	reportSkipped    string = "skipped"
+	reportFailed     string = "failed"
+	methodOther      string = "other"
+	statusClassOther string = "other"
 )
 
 type dashboardMetrics struct {
@@ -65,9 +67,9 @@ func (m *dashboardMetrics) instrumentAPI(next http.Handler) http.Handler {
 		switch method {
 		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
 		default:
-			method = "other"
+			method = methodOther
 		}
-		class := "other"
+		class := statusClassOther
 		if result.Code >= 100 && result.Code <= 599 {
 			class = strconv.Itoa(result.Code/100) + "xx"
 		}

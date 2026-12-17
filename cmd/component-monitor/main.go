@@ -447,11 +447,8 @@ func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfi
 	}
 
 	orchestratorCtx, orchestratorCancel := context.WithCancel(parentCtx)
-	orchestrator := NewProbeOrchestrator(schedule, frequency, dashboardURL, componentMonitorName, reportAuthToken, log)
-	client := NewReportClient(dashboardURL, componentMonitorName, reportAuthToken)
-	client.metrics = metrics
-	orchestrator.reportClient = client
-	orchestrator.metrics = metrics
+	client := NewReportClient(dashboardURL, componentMonitorName, reportAuthToken, metrics)
+	orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, metrics)
 	metrics.cycleCadence.Set(frequency.Seconds())
 	go orchestrator.Run(orchestratorCtx)
 
@@ -525,7 +522,8 @@ func main() {
 			log.Warn("No probers configured, exiting")
 			return
 		}
-		orchestrator := NewProbeOrchestrator(schedule, frequency, opts.DashboardURL, opts.Name, "", log)
+		client := NewReportClient(opts.DashboardURL, opts.Name, "", nil)
+		orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, nil)
 		orchestrator.DryRun(ctx)
 		return
 	}

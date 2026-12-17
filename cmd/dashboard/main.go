@@ -281,8 +281,9 @@ func main() {
 
 	db := connectDatabase(log, opts.DatabaseDSN)
 	var metrics *dashboardMetrics
+	var registry *prometheus.Registry
 	if opts.MetricsListenAddress != "" {
-		registry := prometheus.NewRegistry()
+		registry = prometheus.NewRegistry()
 		metrics = newDashboardMetrics(registry)
 		sqlDB, err := db.DB()
 		if err != nil {
@@ -290,9 +291,10 @@ func main() {
 		}
 		telemetry.RegisterPool(registry, sqlDB)
 		db = telemetry.WithDatabaseMetrics(db, registry)
-		freshness := newReportFreshness(configManager.Get, func(ctx context.Context) ([]types.ComponentReportPing, error) {
-			return repositories.ListPersistedReportPings(ctx, db)
-		})
+	}
+	pingRepo := repositories.NewGORMComponentPingRepository(db)
+	if registry != nil {
+		freshness := newReportFreshness(configManager.Get, pingRepo.ListPersistedReportPings)
 		registry.MustRegister(freshness)
 		if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
 			log.WithError(err).Fatal("Failed to start private metrics listener")
@@ -339,13 +341,10 @@ func main() {
 		}
 	})
 
-	pingRepo := repositories.NewGORMComponentPingRepository(db)
 	triageNoteRepo := repositories.NewGORMTriageNoteRepository(db)
 	outageLinkRepo := repositories.NewGORMOutageLinkRepository(db)
 	sloRepo := repositories.NewGORMSLOWorkspaceRepository(db)
-	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo)
-	server.metrics = metrics
-	server.handlers.monitorReportProcessor.metrics = metrics
+	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, metrics)
 
 	absentReportChecker := NewAbsentMonitoredComponentReportChecker(configManager, outageManager, pingRepo, opts.AbsentReportCheckInterval, log)
 	go absentReportChecker.Start(ctx)

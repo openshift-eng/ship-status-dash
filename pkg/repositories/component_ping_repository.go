@@ -2,7 +2,7 @@ package repositories
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -16,6 +16,7 @@ import (
 type ComponentPingRepository interface {
 	UpsertComponentReportPing(componentSlug, subComponentSlug string, timestamp time.Time) error
 	MarkReportPersisted(componentSlug, subComponentSlug string, timestamp time.Time) error
+	ListPersistedReportPings(ctx context.Context) ([]types.ComponentReportPing, error)
 	GetLastPingTime(componentSlug, subComponentSlug string) (*time.Time, error)
 	GetMostRecentPingTimeForAnySubComponent(componentSlug string) (*time.Time, error)
 }
@@ -54,14 +55,14 @@ func (r *gormComponentPingRepository) MarkReportPersisted(componentSlug, subComp
 		Where("component_name = ? AND sub_component_name = ?", componentSlug, subComponentSlug).
 		UpdateColumn("persisted_at", gorm.Expr("CASE WHEN persisted_at IS NULL OR persisted_at < ? THEN ? ELSE persisted_at END", timestamp, timestamp))
 	if result.Error == nil && result.RowsAffected != 1 {
-		return errors.New("report ping row not found when marking persistence")
+		return fmt.Errorf("report ping row not found when marking persistence for component %q, sub-component %q", componentSlug, subComponentSlug)
 	}
 	return result.Error
 }
 
-func ListPersistedReportPings(ctx context.Context, db *gorm.DB) (pings []types.ComponentReportPing, err error) {
-	defer telemetry.ObserveDB(db.Statement.Context, telemetry.ReportCacheRead, &err)()
-	err = db.WithContext(ctx).Select("component_name", "sub_component_name", "persisted_at").
+func (r *gormComponentPingRepository) ListPersistedReportPings(ctx context.Context) (pings []types.ComponentReportPing, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.ReportCacheRead, &err)()
+	err = r.db.WithContext(ctx).Select("component_name", "sub_component_name", "persisted_at").
 		Where("persisted_at IS NOT NULL").Find(&pings).Error
 	return pings, err
 }

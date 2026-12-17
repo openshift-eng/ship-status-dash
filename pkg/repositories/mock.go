@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"time"
 
 	"gorm.io/gorm"
@@ -329,6 +330,10 @@ func (m *MockComponentPingRepository) MarkReportPersisted(componentSlug, subComp
 		return m.MarkPersistedFn(componentSlug, subComponentSlug, timestamp)
 	}
 	return nil
+}
+
+func (m *MockComponentPingRepository) ListPersistedReportPings(context.Context) ([]types.ComponentReportPing, error) {
+	return nil, nil
 }
 
 func (m *MockComponentPingRepository) GetLastPingTime(componentSlug, subComponentSlug string) (*time.Time, error) {

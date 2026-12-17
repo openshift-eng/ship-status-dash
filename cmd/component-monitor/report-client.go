@@ -22,11 +22,12 @@ type ReportClient struct {
 }
 
 // NewReportClient creates a new ReportClient with the specified base URL.
-func NewReportClient(baseURL, name, authToken string) *ReportClient {
+func NewReportClient(baseURL, name, authToken string, metrics *monitorMetrics) *ReportClient {
 	return &ReportClient{
 		baseURL:   baseURL,
 		name:      name,
 		authToken: authToken,
+		metrics:   metrics,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {

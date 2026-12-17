@@ -11,16 +11,21 @@ import (
 )
 
 const (
-	ReportPingWrite = "report_ping_write"
-	ReportMarkWrite = "report_mark_write"
-	ReportCacheRead = "report_cache_read"
-	OutageRead      = "outage_read"
-	HistoryRead     = "history_read"
-	SLORead         = "slo_read"
+	ReportPingWrite string = "report_ping_write"
+	ReportMarkWrite string = "report_mark_write"
+	ReportCacheRead string = "report_cache_read"
+	OutageRead      string = "outage_read"
+	HistoryRead     string = "history_read"
+	SLORead         string = "slo_read"
+
+	outcomeSuccess  string = "success"
+	outcomeNotFound string = "not_found"
+	outcomeError    string = "error"
 )
 
 type databaseMetricsKey struct{}
 
+// WithDatabaseMetrics registers repository operation metrics and returns a DB handle carrying the observer.
 func WithDatabaseMetrics(db *gorm.DB, registry *prometheus.Registry) *gorm.DB {
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "ship_dashboard_db_operation_duration_seconds", Help: "Repository operation duration including connection acquisition and preloads.",
@@ -30,6 +35,7 @@ func WithDatabaseMetrics(db *gorm.DB, registry *prometheus.Registry) *gorm.DB {
 	return db.WithContext(context.WithValue(db.Statement.Context, databaseMetricsKey{}, duration))
 }
 
+// ObserveDB starts timing an operation and returns a function to defer to record its duration and final error outcome.
 func ObserveDB(ctx context.Context, operation string, result *error) func() {
 	duration, ok := ctx.Value(databaseMetricsKey{}).(*prometheus.HistogramVec)
 	if !ok {
@@ -37,16 +43,17 @@ func ObserveDB(ctx context.Context, operation string, result *error) func() {
 	}
 	start := time.Now()
 	return func() {
-		outcome := "success"
+		outcome := outcomeSuccess
 		if errors.Is(*result, gorm.ErrRecordNotFound) {
-			outcome = "not_found"
+			outcome = outcomeNotFound
 		} else if *result != nil {
-			outcome = "error"
+			outcome = outcomeError
 		}
 		duration.WithLabelValues(operation, outcome).Observe(time.Since(start).Seconds())
 	}
 }
 
+// RegisterPool registers a collector that reads the current SQL connection pool statistics on each scrape.
 func RegisterPool(registry *prometheus.Registry, db *sql.DB) {
 	stats := []struct {
 		name, help string

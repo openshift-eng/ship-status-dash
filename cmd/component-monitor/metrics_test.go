@@ -52,13 +52,12 @@ func TestMonitorCycleMetrics(t *testing.T) {
 			probes:        []Prober{healthy, metricsProber(func(ctx context.Context, _ chan<- ProbeResult) { <-ctx.Done() })},
 			probeOutcomes: map[string]float64{"healthy": 1, outcomeTimeout: 1}, collectionTimeout: true},
 		{name: "unhealthy result delivered", cycle: "delivered", delivery: "accepted", status: http.StatusOK, probes: []Prober{unhealthy}, probeOutcomes: map[string]float64{"unhealthy": 1}},
-		{name: "transport failure", cycle: "delivery_failed", delivery: "transport_error", transportError: true, probes: []Prober{healthy}},
-		{name: "HTTP rejection", cycle: "delivery_failed", delivery: "http_rejected", status: http.StatusServiceUnavailable, probes: []Prober{healthy}},
+		{name: "transport failure", cycle: "delivery_failed", delivery: "transport_error", transportError: true, probes: []Prober{healthy}, probeOutcomes: map[string]float64{"healthy": 1}},
+		{name: "HTTP rejection", cycle: "delivery_failed", delivery: "http_rejected", status: http.StatusServiceUnavailable, probes: []Prober{healthy}, probeOutcomes: map[string]float64{"healthy": 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			metrics := newMonitorMetrics(prometheus.NewRegistry())
-			client := NewReportClient("http://dashboard", "monitor", "")
-			client.metrics = metrics
+			client := NewReportClient("http://dashboard", "monitor", "", metrics)
 			posts := 0
 			client.httpClient.Transport = metricsTransport(func(req *http.Request) (*http.Response, error) {
 				posts++
@@ -73,11 +72,20 @@ func TestMonitorCycleMetrics(t *testing.T) {
 			for index := range schedule {
 				schedule[index].probeType = ProbeTypeHTTP
 			}
-			orchestrator := &ProbeOrchestrator{schedule: schedule, frequency: frequency, reportClient: client, metrics: metrics, log: logrus.New()}
+			orchestrator := NewProbeOrchestrator(schedule, frequency, client, logrus.New(), metrics)
 			orchestrator.runOnce(context.Background())
 			metric := &dto.Metric{}
 			require.NoError(t, metrics.cycles.WithLabelValues(tc.cycle).Write(metric))
 			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+			requireDurationCount := func(observer prometheus.Observer, want uint64) {
+				t.Helper()
+				histogram, ok := observer.(prometheus.Histogram)
+				require.True(t, ok)
+				sample := &dto.Metric{}
+				require.NoError(t, histogram.Write(sample))
+				require.Equal(t, want, sample.GetHistogram().GetSampleCount())
+			}
+			requireDurationCount(metrics.cycleDuration.WithLabelValues(tc.cycle), 1)
 			require.NoError(t, metrics.lastCompletion.Write(metric))
 			require.Positive(t, metric.GetGauge().GetValue())
 			require.NoError(t, metrics.collectionTimeouts.Write(metric))
@@ -85,6 +93,7 @@ func TestMonitorCycleMetrics(t *testing.T) {
 			for outcome, want := range tc.probeOutcomes {
 				require.NoError(t, metrics.probes.WithLabelValues(ProbeTypeHTTP, outcome).Write(metric))
 				require.Equal(t, want, metric.GetCounter().GetValue())
+				requireDurationCount(metrics.probeDuration.WithLabelValues(ProbeTypeHTTP, outcome), uint64(want))
 			}
 			if tc.delivery == "" {
 				require.Zero(t, posts)
@@ -93,19 +102,26 @@ func TestMonitorCycleMetrics(t *testing.T) {
 			require.Equal(t, 1, posts)
 			require.NoError(t, metrics.posts.WithLabelValues(tc.delivery).Write(metric))
 			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+			requireDurationCount(metrics.postDuration.WithLabelValues(tc.delivery), 1)
 		})
 	}
 }
 
-func TestClassifyProbeTimeout(t *testing.T) {
+func TestClassifyProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
+		status     types.Status
 		err        error
 	}{
-		{"probe deadline", outcomeTimeout, context.DeadlineExceeded},
-		{"probe canceled", outcomeCanceled, context.Canceled},
-		{"probe execution error", "execution_error", errors.New("invalid probe")},
+		{name: "healthy", status: types.StatusHealthy, want: "healthy"},
+		{name: "unhealthy", status: types.StatusDown, want: "unhealthy"},
+		{name: "probe deadline", err: context.DeadlineExceeded, want: "timeout"},
+		{name: "probe canceled", err: context.Canceled, want: "canceled"},
+		{name: "probe execution error", err: errors.New("invalid probe"), want: "execution_error"},
 	} {
-		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, classifyProbe(ProbeResult{Error: tc.err})) })
+		t.Run(tc.name, func(t *testing.T) {
+			result := ProbeResult{ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{Status: tc.status}, Error: tc.err}
+			require.Equal(t, tc.want, classifyProbe(result))
+		})
 	}
 }

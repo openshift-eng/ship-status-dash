@@ -41,6 +41,7 @@ func TestPoolMetricsWithConstrainedPool(t *testing.T) {
 	require.Equal(t, 1.0, values["ship_dashboard_db_pool_in_use_connections"])
 	require.Equal(t, 1.0, values["ship_dashboard_db_pool_max_open_connections"])
 	require.Contains(t, values, "ship_dashboard_db_pool_idle_connections")
+	require.Zero(t, values["ship_dashboard_db_pool_idle_connections"])
 }
 
 func TestDatabaseOperationOutcomes(t *testing.T) {
@@ -49,22 +50,33 @@ func TestDatabaseOperationOutcomes(t *testing.T) {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
-	registry := prometheus.NewRegistry()
-	db = WithDatabaseMetrics(db, registry)
-	for _, result := range []error{nil, gorm.ErrRecordNotFound, errors.New("database error not a metric label")} {
-		err := result
-		ObserveDB(db.Statement.Context, OutageRead, &err)()
-	}
-	families, err := registry.Gather()
-	require.NoError(t, err)
-	require.Len(t, families, 1)
-	counts := map[string]uint64{}
-	for _, metric := range families[0].GetMetric() {
-		for _, label := range metric.GetLabel() {
-			if label.GetName() == "outcome" {
-				counts[label.GetValue()] = metric.GetHistogram().GetSampleCount()
+	for _, tc := range []struct {
+		outcome string
+		err     error
+	}{
+		{outcome: "success"},
+		{outcome: "not_found", err: gorm.ErrRecordNotFound},
+		{outcome: "error", err: errors.New("database error not a metric label")},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			instrumented := WithDatabaseMetrics(db, registry)
+			var result error
+			observe := ObserveDB(instrumented.Statement.Context, OutageRead, &result)
+			result = tc.err
+			observe()
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			require.Len(t, families, 1)
+			require.Equal(t, "ship_dashboard_db_operation_duration_seconds", families[0].GetName())
+			require.Len(t, families[0].GetMetric(), 1)
+			metric := families[0].GetMetric()[0]
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
 			}
-		}
+			require.Equal(t, map[string]string{"operation": "outage_read", "outcome": tc.outcome}, labels)
+			require.EqualValues(t, 1, metric.GetHistogram().GetSampleCount())
+		})
 	}
-	require.Equal(t, map[string]uint64{"success": 1, "not_found": 1, "error": 1}, counts)
 }

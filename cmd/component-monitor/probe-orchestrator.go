@@ -11,6 +11,7 @@ import (
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // Prober is an interface for component probes.
@@ -93,12 +94,13 @@ type probeOutcome struct {
 }
 
 // NewProbeOrchestrator creates a new ProbeOrchestrator.
-func NewProbeOrchestrator(schedule []scheduledProber, frequency time.Duration, dashboardURL string, componentMonitorName string, authToken string, log *logrus.Logger) *ProbeOrchestrator {
+func NewProbeOrchestrator(schedule []scheduledProber, frequency time.Duration, reportClient reportSender, log *logrus.Logger, metrics *monitorMetrics) *ProbeOrchestrator {
 	return &ProbeOrchestrator{
 		schedule:     schedule,
 		frequency:    frequency,
-		reportClient: NewReportClient(dashboardURL, componentMonitorName, authToken),
+		reportClient: reportClient,
 		log:          log,
+		metrics:      metrics,
 	}
 }
 
@@ -270,12 +272,9 @@ func (o *ProbeOrchestrator) startProbes(ctx context.Context, due []*scheduledPro
 
 func (o *ProbeOrchestrator) collectProbeResults(ctx context.Context, outcomes <-chan probeOutcome, due []*scheduledProber, cycleStart time.Time) []ProbeResult {
 	results := []ProbeResult{}
-	pending := make(map[*scheduledProber]struct{}, len(due))
-	for _, scheduled := range due {
-		pending[scheduled] = struct{}{}
-	}
+	pending := sets.New(due...)
 	consume := func(outcome probeOutcome) {
-		delete(pending, outcome.scheduled)
+		pending.Delete(outcome.scheduled)
 		result := outcome.result
 		resultLog := o.log.WithFields(logrus.Fields{
 			"component": result.ComponentSlug, "sub_component": result.SubComponentSlug,
@@ -324,9 +323,9 @@ func (o *ProbeOrchestrator) collectProbeResults(ctx context.Context, outcomes <-
 func classifyProbe(result ProbeResult) string {
 	if result.Error == nil {
 		if result.Status == types.StatusHealthy {
-			return "healthy"
+			return outcomeHealthy
 		}
-		return "unhealthy"
+		return outcomeUnhealthy
 	}
 	var timeout net.Error
 	switch {
@@ -335,7 +334,7 @@ func classifyProbe(result ProbeResult) string {
 	case errors.Is(result.Error, context.DeadlineExceeded), errors.As(result.Error, &timeout) && timeout.Timeout():
 		return outcomeTimeout
 	default:
-		return "execution_error"
+		return outcomeExecutionError
 	}
 }
 

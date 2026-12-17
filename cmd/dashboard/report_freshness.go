@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	reportCacheInterval = 30 * time.Second
-	reportCacheTimeout  = 5 * time.Second
-	reportCacheMaxAge   = 3 * reportCacheInterval
+	reportCacheInterval time.Duration = 30 * time.Second
+	reportCacheTimeout  time.Duration = 5 * time.Second
+	reportCacheMaxAge   time.Duration = 3 * reportCacheInterval
 )
 
 type reportSnapshot struct {

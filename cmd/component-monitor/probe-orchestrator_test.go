@@ -59,10 +59,9 @@ func TestProbeOrchestrator_collectProbeResults(t *testing.T) {
 			orchestrator := NewProbeOrchestrator(
 				nil,
 				100*time.Millisecond,
-				"http://test",
-				"test-monitor",
-				"",
+				nil,
 				log,
+				nil,
 			)
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -142,10 +141,9 @@ func TestProbeOrchestrator_waitForNextCycle(t *testing.T) {
 			orchestrator := NewProbeOrchestrator(
 				scheduleAtFrequency([]Prober{}, tt.frequency),
 				tt.frequency,
-				"http://test",
-				"test-monitor",
-				"",
+				nil,
 				log,
+				nil,
 			)
 
 			ctx := context.Background()
@@ -789,8 +787,7 @@ func TestProbeOrchestrator_runOnce(t *testing.T) {
 			reporter := &fakeReporter{}
 			log := logrus.New()
 			log.SetLevel(logrus.ErrorLevel)
-			o := NewProbeOrchestrator(schedule, tt.tick, "http://test", "test-monitor", "", log)
-			o.reportClient = reporter
+			o := NewProbeOrchestrator(schedule, tt.tick, reporter, log, nil)
 
 			ctx := context.Background()
 			cycleStart := time.Now()
@@ -959,12 +956,10 @@ func TestProbeOrchestrator_DryRunRunsAll(t *testing.T) {
 			},
 		},
 		10*time.Millisecond,
-		"http://test",
-		"test-monitor",
-		"",
+		reporter,
 		log,
+		nil,
 	)
-	o.reportClient = reporter
 
 	o.DryRun(context.Background())
 

@@ -50,12 +50,13 @@ func (p *ComponentMonitorReportProcessor) recordEntries(outcome string, count in
 }
 
 // NewComponentMonitorReportProcessor creates a new processor instance.
-func NewComponentMonitorReportProcessor(outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, configManager *config.Manager[types.DashboardConfig], logger *logrus.Logger) *ComponentMonitorReportProcessor {
+func NewComponentMonitorReportProcessor(outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, configManager *config.Manager[types.DashboardConfig], logger *logrus.Logger, metrics *dashboardMetrics) *ComponentMonitorReportProcessor {
 	return &ComponentMonitorReportProcessor{
 		outageManager: outageManager,
 		pingRepo:      pingRepo,
 		configManager: configManager,
 		logger:        logger,
+		metrics:       metrics,
 	}
 }
 

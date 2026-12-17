@@ -25,9 +25,11 @@ func TestRepositoryOperationMetrics(t *testing.T) {
 	db = telemetry.WithDatabaseMetrics(db, registry)
 	pings := NewGORMComponentPingRepository(db)
 	stamp := time.Now()
+	require.EqualError(t, pings.MarkReportPersisted("missing-component", "missing-sub", stamp),
+		`report ping row not found when marking persistence for component "missing-component", sub-component "missing-sub"`)
 	require.NoError(t, pings.UpsertComponentReportPing("component", "sub", stamp))
 	require.NoError(t, pings.MarkReportPersisted("component", "sub", stamp))
-	_, err = ListPersistedReportPings(context.Background(), db)
+	_, err = pings.ListPersistedReportPings(context.Background())
 	require.NoError(t, err)
 	outages := NewGORMOutageRepository(db)
 	_, err = outages.GetOutageByID("component", "sub", 42)
@@ -53,7 +55,7 @@ func TestRepositoryOperationMetrics(t *testing.T) {
 		counts[[2]string{operation, outcome}] = metric.GetHistogram().GetSampleCount()
 	}
 	require.Equal(t, map[[2]string]uint64{
-		{telemetry.ReportPingWrite, "success"}: 1, {telemetry.ReportMarkWrite, "success"}: 1,
+		{telemetry.ReportPingWrite, "success"}: 1, {telemetry.ReportMarkWrite, "success"}: 1, {telemetry.ReportMarkWrite, "error"}: 1,
 		{telemetry.ReportCacheRead, "success"}: 1, {telemetry.OutageRead, "not_found"}: 1,
 		{telemetry.HistoryRead, "success"}: 1, {telemetry.SLORead, "success"}: 1,
 	}, counts)
