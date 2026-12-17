@@ -1,0 +1,23 @@
+collector_name: ship_postgres_gap
+min_interval: 30s
+metrics:
+- metric_name: ship_postgres_server_connections
+  type: gauge
+  help: Current database backends on the PostgreSQL instance.
+  values: [value]
+  query: SELECT COALESCE(sum(numbackends), 0)::float8 AS value FROM pg_catalog.pg_stat_database WHERE datid <> 0
+- metric_name: ship_postgres_server_max_connections
+  type: gauge
+  help: Configured PostgreSQL max_connections, including reserved slots.
+  values: [value]
+  query: SELECT pg_catalog.current_setting('max_connections')::float8 AS value
+- metric_name: ship_postgres_server_lock_waits
+  type: gauge
+  help: Current ungranted locks across the PostgreSQL instance.
+  values: [value]
+  query: SELECT count(*)::float8 AS value FROM pg_catalog.pg_locks WHERE NOT granted
+- metric_name: ship_postgres_server_deadlocks_total
+  type: counter
+  help: Deadlocks detected in the connected database since statistics were reset.
+  values: [value]
+  query: SELECT deadlocks::float8 AS value FROM pg_catalog.pg_stat_database WHERE datname = pg_catalog.current_database()

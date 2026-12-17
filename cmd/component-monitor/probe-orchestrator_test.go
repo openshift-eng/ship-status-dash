@@ -65,10 +65,9 @@ func TestProbeOrchestrator_collectProbeResults(t *testing.T) {
 				log,
 			)
 
-			ctx := context.Background()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			if tt.cancelContext {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
 				go func() {
 					time.Sleep(10 * time.Millisecond)
 					cancel()
@@ -83,16 +82,22 @@ func TestProbeOrchestrator_collectProbeResults(t *testing.T) {
 			if tt.cancelContext {
 				expected = 1
 			}
+			ctx, deadlineCancel := context.WithTimeout(ctx, orchestrator.frequency)
+			defer deadlineCancel()
+			due := make([]*scheduledProber, expected)
+			for index := range due {
+				due[index] = &scheduledProber{}
+			}
 
 			outcomes := make(chan probeOutcome, len(tt.probeResults))
 			go func() {
 				time.Sleep(20 * time.Millisecond)
-				for _, result := range tt.probeResults {
-					outcomes <- probeOutcome{result: result}
+				for index, result := range tt.probeResults {
+					outcomes <- probeOutcome{result: result, scheduled: due[index]}
 				}
 			}()
 
-			results := orchestrator.collectProbeResults(ctx, outcomes, expected)
+			results := orchestrator.collectProbeResults(ctx, outcomes, due, time.Now())
 			if diff := cmp.Diff(tt.probeResults, results, testhelper.EquateErrorMessage); diff != "" {
 				t.Errorf("collectProbeResults() mismatch (-want +got):\n%s", diff)
 			}

@@ -1447,7 +1447,8 @@ func TestComponentMonitorReportProcessor_ProcessSingleOutage_AppendsLinkForRepea
 	sub := &repositories.TestConfig(true, false).Components[0].Subcomponents[0]
 	reason.Links = []types.ReportedLink{{URL: url}}
 	status := singleStatusReport(types.StatusDown, reason).Statuses[0]
-	require.NoError(t, processor.processSingleOutage(status, active.CreatedBy, sub, time.Now(), logrus.NewEntry(logrus.New())))
+	entry := &reportEntryProcessor{ComponentMonitorReportProcessor: processor}
+	require.NoError(t, entry.processSingleOutage(status, active.CreatedBy, sub, time.Now(), logrus.NewEntry(logrus.New())))
 	require.Len(t, manager.AddedLinks, 1)
 	assert.Equal(t, url, manager.AddedLinks[0].URL)
 	assert.Equal(t, active.ID, manager.AddedLinks[0].OutageID)

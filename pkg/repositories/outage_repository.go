@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"ship-status-dash/pkg/telemetry"
 	"ship-status-dash/pkg/types"
 )
 
@@ -93,9 +94,10 @@ func (r *gormOutageRepository) SaveOutage(outage *types.Outage, user string) err
 
 // GetOutageByID retrieves a specific outage by ID for a component/sub-component combination.
 // Returns gorm.ErrRecordNotFound if the outage is not found.
-func (r *gormOutageRepository) GetOutageByID(componentSlug, subComponentSlug string, outageID uint) (*types.Outage, error) {
+func (r *gormOutageRepository) GetOutageByID(componentSlug, subComponentSlug string, outageID uint) (_ *types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outage types.Outage
-	err := r.db.Scopes(types.PreloadOutageDetails).Preload("Relationships.RelatedOutage").
+	err = r.db.Scopes(types.PreloadOutageDetails).Preload("Relationships.RelatedOutage").
 		Where("id = ? AND component_name = ? AND sub_component_name = ?", outageID, componentSlug, subComponentSlug).
 		First(&outage).Error
 	return &outage, err
@@ -103,9 +105,10 @@ func (r *gormOutageRepository) GetOutageByID(componentSlug, subComponentSlug str
 
 // GetOutagesForSubComponent retrieves all outages for a specific sub-component.
 // Reasons are preloaded.
-func (r *gormOutageRepository) GetOutagesForSubComponent(componentSlug, subComponentSlug string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetOutagesForSubComponent(componentSlug, subComponentSlug string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
-	err := r.db.Scopes(types.PreloadReasons, excludeSuspected).
+	err = r.db.Scopes(types.PreloadReasons, excludeSuspected).
 		Where("component_name = ? AND sub_component_name = ?", componentSlug, subComponentSlug).
 		Order("start_time DESC").
 		Find(&outages).Error
@@ -114,9 +117,10 @@ func (r *gormOutageRepository) GetOutagesForSubComponent(componentSlug, subCompo
 
 // GetOutagesForComponent retrieves all outages for a component across multiple sub-components.
 // Reasons are preloaded.
-func (r *gormOutageRepository) GetOutagesForComponent(componentSlug string, subComponentSlugs []string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetOutagesForComponent(componentSlug string, subComponentSlugs []string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
-	err := r.db.Scopes(types.PreloadReasons, excludeSuspected).
+	err = r.db.Scopes(types.PreloadReasons, excludeSuspected).
 		Where("component_name = ? AND sub_component_name IN ?", componentSlug, subComponentSlugs).
 		Order("start_time DESC").
 		Find(&outages).Error
@@ -124,10 +128,11 @@ func (r *gormOutageRepository) GetOutagesForComponent(componentSlug string, subC
 }
 
 // GetActiveOutagesForSubComponent retrieves active confirmed outages for a specific sub-component.
-func (r *gormOutageRepository) GetActiveOutagesForSubComponent(componentSlug, subComponentSlug string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveOutagesForSubComponent(componentSlug, subComponentSlug string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
 	now := time.Now().UTC()
-	err := r.db.Preload("Reports").Scopes(excludeSuspected).
+	err = r.db.Preload("Reports").Scopes(excludeSuspected).
 		Where("component_name = ? AND sub_component_name = ? AND (end_time IS NULL OR end_time > ?)", componentSlug, subComponentSlug, now).
 		Order("start_time DESC").
 		Find(&outages).Error
@@ -135,38 +140,42 @@ func (r *gormOutageRepository) GetActiveOutagesForSubComponent(componentSlug, su
 }
 
 // GetActiveOutagesForComponent retrieves active confirmed outages for a component across all sub-components.
-func (r *gormOutageRepository) GetActiveOutagesForComponent(componentSlug string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveOutagesForComponent(componentSlug string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
 	now := time.Now().UTC()
-	err := r.db.Scopes(excludeSuspected).Where("component_name = ? AND (end_time IS NULL OR end_time > ?)", componentSlug, now).
+	err = r.db.Scopes(excludeSuspected).Where("component_name = ? AND (end_time IS NULL OR end_time > ?)", componentSlug, now).
 		Order("start_time DESC").
 		Find(&outages).Error
 	return outages, err
 }
 
 // GetAllActiveOutages retrieves every outage that is still considered active (end_time IS NULL OR end_time > now UTC).
-func (r *gormOutageRepository) GetAllActiveOutages() ([]types.Outage, error) {
+func (r *gormOutageRepository) GetAllActiveOutages() (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
 	now := time.Now().UTC()
-	err := r.db.Where("end_time IS NULL OR end_time > ?", now).
+	err = r.db.Where("end_time IS NULL OR end_time > ?", now).
 		Order("component_name, sub_component_name, start_time DESC").
 		Find(&outages).Error
 	return outages, err
 }
 
 // GetActiveSuspectedOutages retrieves active suspected outages for a sub-component.
-func (r *gormOutageRepository) GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveSuspectedOutages(componentSlug, subComponentSlug string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
-	err := r.db.Preload("Reports").Where("component_name = ? AND sub_component_name = ? AND end_time IS NULL AND severity = ?",
+	err = r.db.Preload("Reports").Where("component_name = ? AND sub_component_name = ? AND end_time IS NULL AND severity = ?",
 		componentSlug, subComponentSlug, types.SeveritySuspected).
 		Find(&outages).Error
 	return outages, err
 }
 
 // GetActiveSuspectedOutagesForComponent retrieves active suspected outages across all sub-components of a component.
-func (r *gormOutageRepository) GetActiveSuspectedOutagesForComponent(componentSlug string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveSuspectedOutagesForComponent(componentSlug string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
-	err := r.db.Preload("Reports").Where("component_name = ? AND end_time IS NULL AND severity = ?",
+	err = r.db.Preload("Reports").Where("component_name = ? AND end_time IS NULL AND severity = ?",
 		componentSlug, types.SeveritySuspected).
 		Find(&outages).Error
 	return outages, err
@@ -175,7 +184,8 @@ func (r *gormOutageRepository) GetActiveSuspectedOutagesForComponent(componentSl
 // GetStaleSuspectedOutages returns active suspected outages that are stale: either their most
 // recent report is older than cutoff, or they have no reports at all and their start_time
 // predates the cutoff (covers bot-initiated suspected outages which have zero reports).
-func (r *gormOutageRepository) GetStaleSuspectedOutages(cutoff time.Time) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetStaleSuspectedOutages(cutoff time.Time) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outages []types.Outage
 
 	hasStaleReports := r.db.Model(&types.OutageReport{}).
@@ -186,7 +196,7 @@ func (r *gormOutageRepository) GetStaleSuspectedOutages(cutoff time.Time) ([]typ
 	hasAnyReports := r.db.Model(&types.OutageReport{}).
 		Select("DISTINCT outage_id")
 
-	err := r.db.
+	err = r.db.
 		Where("severity = ? AND end_time IS NULL", types.SeveritySuspected).
 		Where("(id IN (?) OR (id NOT IN (?) AND start_time < ?))",
 			hasStaleReports, hasAnyReports, cutoff).
@@ -197,9 +207,10 @@ func (r *gormOutageRepository) GetStaleSuspectedOutages(cutoff time.Time) ([]typ
 // GetActiveOutagesCreatedBy retrieves all active outages for a specific component and sub-component
 // that were created by the given creator. Note that the reasons are not considered here.
 // An outage is considered active if its end_time is NULL.
-func (r *gormOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var activeOutages []types.Outage
-	err := r.db.Scopes(types.PreloadReasons).Preload("Links").
+	err = r.db.Scopes(types.PreloadReasons).Preload("Links").
 		Where("component_name = ? AND sub_component_name = ? AND end_time IS NULL AND created_by = ?",
 			componentSlug, subComponentSlug, createdBy).
 		Find(&activeOutages).Error
@@ -209,9 +220,10 @@ func (r *gormOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subCompo
 // GetActiveOutagesDiscoveredFrom retrieves all active outages for a specific component and sub-component
 // that were discovered from the given source. Note that the reasons are not considered here.
 // An outage is considered active if its end_time is NULL.
-func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) (_ []types.Outage, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var activeOutages []types.Outage
-	err := r.db.
+	err = r.db.
 		Where("component_name = ? AND sub_component_name = ? AND end_time IS NULL AND discovered_from = ?",
 			componentSlug, subComponentSlug, discoveredFrom).
 		Find(&activeOutages).Error
@@ -230,10 +242,11 @@ func (r *gormOutageRepository) AppendOutageEvidence(outageID uint, reasons []typ
 
 // FindReopenableOutage returns the most recently-closed outage within the flap window that
 // shares at least one probe reason (same Type and Check) with the incoming reasons, or nil if none found.
-func (r *gormOutageRepository) FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error) {
+func (r *gormOutageRepository) FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (_ *types.Outage, err error) {
 	if len(reasons) == 0 {
 		return nil, nil
 	}
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	reasonConds := make([]string, len(reasons))
 	reasonArgs := make([]interface{}, 0, len(reasons)*2)
 	for i, reason := range reasons {
@@ -241,7 +254,7 @@ func (r *gormOutageRepository) FindReopenableOutage(componentSlug, subComponentS
 		reasonArgs = append(reasonArgs, reason.Type, reason.Check)
 	}
 	var outage types.Outage
-	err := r.db.Scopes(types.PreloadReasons).Preload("Links").
+	err = r.db.Scopes(types.PreloadReasons).Preload("Links").
 		Joins("JOIN reasons r ON r.outage_id = outages.id AND r.deleted_at IS NULL").
 		Where("outages.component_name = ? AND outages.sub_component_name = ? AND outages.created_by = ? AND outages.end_time IS NOT NULL AND outages.end_time >= ?",
 			componentSlug, subComponentSlug, createdBy, since.UTC()).
@@ -258,10 +271,11 @@ func (r *gormOutageRepository) FindReopenableOutage(componentSlug, subComponentS
 // GetOutagesDuring returns outages that overlap the query window: start_time <= queryEnd and
 // (end_time IS NULL OR end_time > queryStart). When queryStart equals queryEnd this matches "active at that instant".
 // refs limits rows to the given (component_slug, sub_slug) pairs; empty refs returns an empty slice.
-func (r *gormOutageRepository) GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error) {
+func (r *gormOutageRepository) GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) (_ []types.Outage, err error) {
 	if len(refs) == 0 {
 		return []types.Outage{}, nil
 	}
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.HistoryRead, &err)()
 	qs := queryStart.UTC()
 	qe := queryEnd.UTC()
 	q := r.db.Scopes(types.PreloadReasons, excludeSuspected).
@@ -285,9 +299,10 @@ func applyRefsFilter(q *gorm.DB, refs []types.SubComponentRef) *gorm.DB {
 	return q.Where("("+strings.Join(conds, " OR ")+")", args...)
 }
 
-func (r *gormOutageRepository) GetOutageAuditLogs(outageID uint) ([]types.OutageAuditLog, error) {
+func (r *gormOutageRepository) GetOutageAuditLogs(outageID uint) (_ []types.OutageAuditLog, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.OutageRead, &err)()
 	var outageAuditLogs []types.OutageAuditLog
-	err := r.db.Where("outage_id = ?", outageID).Order("created_at DESC").Find(&outageAuditLogs).Error
+	err = r.db.Where("outage_id = ?", outageID).Order("created_at DESC").Find(&outageAuditLogs).Error
 	return outageAuditLogs, err
 }
 

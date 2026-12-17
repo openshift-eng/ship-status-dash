@@ -1,0 +1,25 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: ship-status
+  namespace: ci
+  labels:
+    app.kubernetes.io/managed-by: custom-prometheus-operator
+    ci.openshift.io/gitops-managed: 'true'
+spec:
+  namespaceSelector:
+    matchNames: [ship-status]
+  selector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [dashboard, component-monitor]
+  podMetricsEndpoints:
+  - port: ship-metrics
+    path: /metrics
+    interval: 30s
+    scrapeTimeout: 10s
+    relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_label_app]
+      targetLabel: job
+      replacement: ship-status-${1}

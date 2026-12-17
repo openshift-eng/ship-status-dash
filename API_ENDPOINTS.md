@@ -172,3 +172,7 @@ Outage responses that include `reasons` list them oldest first. Each reason's `C
   - In single-outage mode, an unhealthy report appends previously unseen `(type, check)` reasons to the outage that was active when processing began. A concurrent resolution is preserved. If the next report is still unhealthy, it can reopen a matching outage resolved within one hour or create a new outage if none matches. Repeated identities keep their original results and `CreatedAt`, but can still contribute new links. `outage_per_reason` mode still tracks reasons separately.
   - Errors while appending evidence to the outage selected as active in single-outage mode are logged and collected. Processing continues with the remaining statuses, and the endpoint returns HTTP 500 if any append failed. Successful updates are not rolled back.
   - Each `reasons[]` entry may include `links`, an array of `{url, link_type}`. Valid `link_type` values are `incident_channel_thread`, `rca`, `jira`, and `other` (default if omitted). When an outage is created, reopened, or updated from the report, new URLs become outage links. They are not stored on the reason row.
+
+## Internal Metrics
+
+`GET /metrics` serves Prometheus on the dedicated listener configured by `--metrics-listen-address` in the dashboard and component monitor. This is not served by the API listener, public ingress, or OAuth ingress. See the [monitoring runbook](monitoring/core-ci/README.md).

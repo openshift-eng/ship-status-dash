@@ -1,0 +1,134 @@
+rule_files: [ship-status.rules.yaml]
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  name: healthy with replica deduplication and explicit freshness states
+  input_series:
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a"}'
+    values: '1+0x25'
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b"}'
+    values: '1+0x25'
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-c"}'
+    values: '1+0x25'
+  - series: 'up{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '1+0x25'
+  - series: 'ship_monitor_last_cycle_completed_timestamp_seconds{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '0+60x25'
+  - series: 'ship_monitor_cycle_interval_seconds{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_cache_available{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a"}'
+    values: '1+0x25'
+  - series: 'ship_dashboard_report_cache_available{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b"}'
+    values: '1+0x25'
+  - series: 'ship_dashboard_report_cache_available{clusterName="core-ci",job="ship-status-dashboard",instance="dash-c"}'
+    values: '0+0x25'
+  - series: 'ship_dashboard_report_expected_interval_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a",component="prow",sub_component="deck"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_expected_interval_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="deck"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_last_persisted_timestamp_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="deck"}'
+    values: '0+60x25'
+  - series: 'ship_dashboard_report_last_persisted_timestamp_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a",component="prow",sub_component="deck"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_expected_interval_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="never"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_last_persisted_timestamp_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="never"}'
+    values: '0+0x25'
+  - series: 'ship_dashboard_report_expected_interval_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-c",component="prow",sub_component="unavailable"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_http_requests_total{clusterName="core-ci",job="ship-status-dashboard",method="GET",route="/api/status",status_class="2xx"}'
+    values: '0+100x25'
+  - series: 'ship_dashboard_report_entries_total{clusterName="core-ci",job="ship-status-dashboard",outcome="failed"}'
+    values: '0+0x25'
+  promql_expr_test:
+  - expr: ship:report_freshness:state
+    eval_time: 25m
+    exp_samples:
+    - labels: 'ship:report_freshness:state{clusterName="core-ci",component="prow",sub_component="deck"}'
+      value: 0
+    - labels: 'ship:report_freshness:state{clusterName="core-ci",component="prow",sub_component="never"}'
+      value: 2
+    - labels: 'ship:report_freshness:state{clusterName="core-ci",component="prow",sub_component="unavailable"}'
+      value: 3
+  alert_rule_test:
+  - {eval_time: 25m, alertname: ShipStatusScrapeFailed}
+  - {eval_time: 25m, alertname: ShipStatusScrapeMissing}
+  - {eval_time: 25m, alertname: ShipStatusMonitorStalled}
+  - {eval_time: 25m, alertname: ShipStatusReportsStale}
+  - {eval_time: 25m, alertname: ShipStatusReportCacheUnavailable}
+  - {eval_time: 25m, alertname: ShipStatusDashboardReadErrors}
+  - {eval_time: 25m, alertname: ShipStatusDashboardIngestionErrors}
+- interval: 1m
+  name: failing targets, stalled monitor, stale report, and sustained dashboard errors
+  input_series:
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a"}'
+    values: '0+0x25'
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b"}'
+    values: '1+0x25'
+  - series: 'up{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '1+0x25'
+  - series: 'ship_monitor_last_cycle_completed_timestamp_seconds{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '0+0x25'
+  - series: 'process_start_time_seconds{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '60+0x25'
+  - series: 'ship_monitor_cycle_interval_seconds{clusterName="core-ci",job="ship-status-component-monitor",instance="monitor-a"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_expected_interval_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="deck"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_last_persisted_timestamp_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-b",component="prow",sub_component="deck"}'
+    values: '60+0x25'
+  - series: 'ship_dashboard_report_last_persisted_timestamp_seconds{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a",component="prow",sub_component="deck"}'
+    values: '0+60x25'
+  - series: 'ship_dashboard_http_requests_total{clusterName="core-ci",job="ship-status-dashboard",method="GET",route="/api/status",status_class="5xx"}'
+    values: '0+10x25'
+  - series: 'ship_dashboard_http_requests_total{clusterName="core-ci",job="ship-status-dashboard",method="GET",route="/api/status",status_class="2xx"}'
+    values: '0+90x25'
+  - series: 'ship_dashboard_report_entries_total{clusterName="core-ci",job="ship-status-dashboard",outcome="failed"}'
+    values: '0+2x25'
+  - series: 'ship_dashboard_http_requests_total{clusterName="core-ci",job="ship-status-dashboard",method="POST",route="/api/component-monitor/report",status_class="2xx"}'
+    values: '0+10x25'
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: ShipStatusScrapeFailed
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, job: ship-status-dashboard, instance: dash-a, severity: warning}
+      exp_annotations: {summary: SHIP Status metrics scrape is failing for dash-a}
+  - eval_time: 25m
+    alertname: ShipStatusMonitorStalled
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, job: ship-status-component-monitor, instance: monitor-a, severity: warning}
+      exp_annotations: {summary: No completed SHIP Status monitor cycles for monitor-a}
+  - eval_time: 25m
+    alertname: ShipStatusReportsStale
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, component: prow, sub_component: deck, severity: warning}
+      exp_annotations: {summary: SHIP Status report is overdue for prow/deck}
+  - eval_time: 25m
+    alertname: ShipStatusDashboardReadErrors
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, route: /api/status, severity: warning}
+      exp_annotations: {summary: SHIP Status read errors exceed 5% on /api/status}
+  - eval_time: 25m
+    alertname: ShipStatusDashboardIngestionErrors
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, severity: warning}
+      exp_annotations: {summary: SHIP Status dashboard is repeatedly failing to ingest reports}
+- interval: 1m
+  name: no monitor discovered and dashboard cache unavailable
+  input_series:
+  - series: 'up{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a"}'
+    values: '1+0x25'
+  - series: 'ship_dashboard_report_cache_available{clusterName="core-ci",job="ship-status-dashboard",instance="dash-a"}'
+    values: '0+0x25'
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: ShipStatusScrapeMissing
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, job: ship-status-component-monitor, severity: warning}
+      exp_annotations: {summary: No SHIP Status targets discovered for ship-status-component-monitor}
+  - eval_time: 25m
+    alertname: ShipStatusReportCacheUnavailable
+    exp_alerts:
+    - exp_labels: {clusterName: core-ci, severity: warning}
+      exp_annotations: {summary: No scraped SHIP Status dashboard replica has a usable report cache}
+  - {eval_time: 25m, alertname: ShipStatusReportsStale}

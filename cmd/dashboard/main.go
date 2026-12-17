@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
 	"gopkg.in/yaml.v3"
@@ -26,6 +27,7 @@ import (
 	"ship-status-dash/pkg/outage"
 	"ship-status-dash/pkg/repositories"
 	"ship-status-dash/pkg/slo"
+	"ship-status-dash/pkg/telemetry"
 	"ship-status-dash/pkg/types"
 	"ship-status-dash/pkg/utils"
 )
@@ -34,6 +36,7 @@ import (
 type Options struct {
 	ConfigPath                string
 	Port                      string
+	MetricsListenAddress      string
 	DatabaseDSN               string
 	HMACSecretFile            string
 	CORSOrigin                string
@@ -52,6 +55,7 @@ func NewOptions() *Options {
 
 	flag.StringVar(&opts.ConfigPath, "config", "", "Path to config file")
 	flag.StringVar(&opts.Port, "port", "8080", "Port to listen on")
+	flag.StringVar(&opts.MetricsListenAddress, "metrics-listen-address", "", "Private address for Prometheus metrics (empty disables the listener)")
 	flag.StringVar(&opts.DatabaseDSN, "dsn", "", "PostgreSQL DSN connection string")
 	flag.StringVar(&opts.HMACSecretFile, "hmac-secret-file", "", "File containing HMAC secret")
 	flag.StringVar(&opts.CORSOrigin, "cors-origin", "*", "CORS allowed origin")
@@ -276,6 +280,25 @@ func main() {
 	}
 
 	db := connectDatabase(log, opts.DatabaseDSN)
+	var metrics *dashboardMetrics
+	if opts.MetricsListenAddress != "" {
+		registry := prometheus.NewRegistry()
+		metrics = newDashboardMetrics(registry)
+		sqlDB, err := db.DB()
+		if err != nil {
+			log.WithError(err).Fatal("Failed to get database connection pool")
+		}
+		telemetry.RegisterPool(registry, sqlDB)
+		db = telemetry.WithDatabaseMetrics(db, registry)
+		freshness := newReportFreshness(configManager.Get, func(ctx context.Context) ([]types.ComponentReportPing, error) {
+			return repositories.ListPersistedReportPings(ctx, db)
+		})
+		registry.MustRegister(freshness)
+		if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
+			log.WithError(err).Fatal("Failed to start private metrics listener")
+		}
+		go freshness.run(ctx, log)
+	}
 	hmacSecret := getHMACSecret(log, opts.HMACSecretFile)
 	groupCache := loadGroupMembership(log, configManager.Get(), opts.KubeconfigPath)
 
@@ -321,6 +344,8 @@ func main() {
 	outageLinkRepo := repositories.NewGORMOutageLinkRepository(db)
 	sloRepo := repositories.NewGORMSLOWorkspaceRepository(db)
 	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo)
+	server.metrics = metrics
+	server.handlers.monitorReportProcessor.metrics = metrics
 
 	absentReportChecker := NewAbsentMonitoredComponentReportChecker(configManager, outageManager, pingRepo, opts.AbsentReportCheckInterval, log)
 	go absentReportChecker.Start(ctx)

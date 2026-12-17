@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
+
+	"ship-status-dash/pkg/types"
+)
+
+type metricsTransport func(*http.Request) (*http.Response, error)
+
+func (f metricsTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+type metricsProber func(context.Context, chan<- ProbeResult)
+
+func (f metricsProber) Probe(ctx context.Context, results chan<- ProbeResult) { f(ctx, results) }
+
+func probeWithStatus(status types.Status, err error) metricsProber {
+	return func(_ context.Context, results chan<- ProbeResult) {
+		results <- ProbeResult{ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
+			ComponentSlug: "component", SubComponentSlug: "sub", Status: status,
+		}, Error: err}
+	}
+}
+
+func TestMonitorCycleMetrics(t *testing.T) {
+	healthy := probeWithStatus(types.StatusHealthy, nil)
+	unhealthy := probeWithStatus(types.StatusDown, nil)
+	failed := probeWithStatus("", errors.New("probe failed"))
+	for _, tc := range []struct {
+		name, cycle, delivery string
+		probeOutcomes         map[string]float64
+		probes                []Prober
+		status                int
+		transportError        bool
+		collectionTimeout     bool
+	}{
+		{name: "no probes due", cycle: "no_due_probes"},
+		{name: "nothing to report after errors", cycle: "no_statuses", probes: []Prober{failed}, probeOutcomes: map[string]float64{"execution_error": 1}},
+		{name: "mass failure suppressed", cycle: "suppressed", probes: []Prober{unhealthy, unhealthy, unhealthy}, probeOutcomes: map[string]float64{"unhealthy": 3}},
+		{name: "partial delivery after collection timeout", cycle: "delivered", delivery: "accepted", status: http.StatusOK,
+			probes:        []Prober{healthy, metricsProber(func(ctx context.Context, _ chan<- ProbeResult) { <-ctx.Done() })},
+			probeOutcomes: map[string]float64{"healthy": 1, outcomeTimeout: 1}, collectionTimeout: true},
+		{name: "unhealthy result delivered", cycle: "delivered", delivery: "accepted", status: http.StatusOK, probes: []Prober{unhealthy}, probeOutcomes: map[string]float64{"unhealthy": 1}},
+		{name: "transport failure", cycle: "delivery_failed", delivery: "transport_error", transportError: true, probes: []Prober{healthy}},
+		{name: "HTTP rejection", cycle: "delivery_failed", delivery: "http_rejected", status: http.StatusServiceUnavailable, probes: []Prober{healthy}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := newMonitorMetrics(prometheus.NewRegistry())
+			client := NewReportClient("http://dashboard", "monitor", "")
+			client.metrics = metrics
+			posts := 0
+			client.httpClient.Transport = metricsTransport(func(req *http.Request) (*http.Response, error) {
+				posts++
+				require.Equal(t, http.MethodPost, req.Method)
+				if tc.transportError {
+					return nil, errors.New("connection failed")
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})
+			frequency := 100 * time.Millisecond
+			schedule := scheduleAtFrequency(tc.probes, frequency)
+			for index := range schedule {
+				schedule[index].probeType = ProbeTypeHTTP
+			}
+			orchestrator := &ProbeOrchestrator{schedule: schedule, frequency: frequency, reportClient: client, metrics: metrics, log: logrus.New()}
+			orchestrator.runOnce(context.Background())
+			metric := &dto.Metric{}
+			require.NoError(t, metrics.cycles.WithLabelValues(tc.cycle).Write(metric))
+			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+			require.NoError(t, metrics.lastCompletion.Write(metric))
+			require.Positive(t, metric.GetGauge().GetValue())
+			require.NoError(t, metrics.collectionTimeouts.Write(metric))
+			require.Equal(t, tc.collectionTimeout, metric.GetCounter().GetValue() == 1)
+			for outcome, want := range tc.probeOutcomes {
+				require.NoError(t, metrics.probes.WithLabelValues(ProbeTypeHTTP, outcome).Write(metric))
+				require.Equal(t, want, metric.GetCounter().GetValue())
+			}
+			if tc.delivery == "" {
+				require.Zero(t, posts)
+				return
+			}
+			require.Equal(t, 1, posts)
+			require.NoError(t, metrics.posts.WithLabelValues(tc.delivery).Write(metric))
+			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+		})
+	}
+}
+
+func TestClassifyProbeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		err        error
+	}{
+		{"probe deadline", outcomeTimeout, context.DeadlineExceeded},
+		{"probe canceled", outcomeCanceled, context.Canceled},
+		{"probe execution error", "execution_error", errors.New("invalid probe")},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, classifyProbe(ProbeResult{Error: tc.err})) })
+	}
+}

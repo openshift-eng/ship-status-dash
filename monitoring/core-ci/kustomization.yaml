@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- podmonitor.yaml
+- grafana.yaml
+configMapGenerator:
+- name: ship-status-rules
+  namespace: ci-monitoring
+  files:
+  - ship-status.rules.yaml
+  options:
+    disableNameSuffixHash: true
+    labels:
+      app.kubernetes.io/managed-by: thanos-operator
+      ci.openshift.io/gitops-managed: 'true'

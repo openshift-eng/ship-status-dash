@@ -35,6 +35,18 @@ type ComponentMonitorReportProcessor struct {
 	pingRepo      repositories.ComponentPingRepository
 	configManager *config.Manager[types.DashboardConfig]
 	logger        *logrus.Logger
+	metrics       *dashboardMetrics
+}
+
+type reportEntryProcessor struct {
+	*ComponentMonitorReportProcessor
+	writeFailed bool
+}
+
+func (p *ComponentMonitorReportProcessor) recordEntries(outcome string, count int) {
+	if p.metrics != nil && count > 0 {
+		p.metrics.reportEntries.WithLabelValues(outcome).Add(float64(count))
+	}
 }
 
 // NewComponentMonitorReportProcessor creates a new processor instance.
@@ -107,7 +119,10 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 	})
 
 	var processingErrors []error
+	visited := 0
+	defer func() { p.recordEntries(reportSkipped, len(req.Statuses)-visited) }()
 	for _, status := range req.Statuses {
+		visited++
 		statusLogger := logger.WithFields(logrus.Fields{
 			"component":     status.ComponentSlug,
 			"sub_component": status.SubComponentSlug,
@@ -118,6 +133,7 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 		if component == nil {
 			// This should never happen, since the request validation should have caught this.
 			processingErrors = append(processingErrors, fmt.Errorf("component not found: %s", status.ComponentSlug))
+			p.recordEntries(reportFailed, 1)
 			break
 		}
 
@@ -125,29 +141,51 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 		if subComponent == nil {
 			// This should never happen, since the request validation should have caught this.
 			processingErrors = append(processingErrors, fmt.Errorf("sub-component not found: %s/%s", status.ComponentSlug, status.SubComponentSlug))
+			p.recordEntries(reportFailed, 1)
 			break
+		}
+		if subComponent.Monitoring == nil || subComponent.Monitoring.ComponentMonitor != req.ComponentMonitor {
+			p.recordEntries(reportSkipped, 1)
+			continue
 		}
 
 		now := time.Now()
 		if err := p.pingRepo.UpsertComponentReportPing(status.ComponentSlug, status.SubComponentSlug, now); err != nil {
 			statusLogger.WithField("error", err).Error("Failed to upsert component report ping")
 			processingErrors = append(processingErrors, err)
+			p.recordEntries(reportFailed, 1)
 			break
 		}
 
 		// Any report, healthy or not, proves the monitor is reporting again.
-		p.resolveAbsentReportOutages(status, req.ComponentMonitor, subComponent, now, statusLogger)
+		entry := &reportEntryProcessor{ComponentMonitorReportProcessor: p}
+		entry.resolveAbsentReportOutages(status, req.ComponentMonitor, subComponent, now, statusLogger)
 
 		var err error
 		if subComponent.Monitoring.OutagePerReason {
-			err = p.processPerReason(status, req.ComponentMonitor, subComponent, now, statusLogger)
+			err = entry.processPerReason(status, req.ComponentMonitor, subComponent, now, statusLogger)
 		} else {
-			err = p.processSingleOutage(status, req.ComponentMonitor, subComponent, now, statusLogger)
+			err = entry.processSingleOutage(status, req.ComponentMonitor, subComponent, now, statusLogger)
 		}
 		if err != nil {
+			p.recordEntries(reportFailed, 1)
 			processingErrors = append(processingErrors, err)
 			if !errors.Is(err, errMonitorEvidenceAppend) {
 				break
+			}
+			continue
+		}
+		switch {
+		case entry.writeFailed:
+			p.recordEntries(reportFailed, 1)
+		case status.Status != types.StatusHealthy && (status.Status.ToSeverity() == "" || len(status.Reasons) == 0):
+			p.recordEntries(reportSkipped, 1)
+		default:
+			if err := p.pingRepo.MarkReportPersisted(status.ComponentSlug, status.SubComponentSlug, now); err != nil {
+				statusLogger.WithError(err).Error("Failed to mark report entry persisted")
+				p.recordEntries(reportFailed, 1)
+			} else {
+				p.recordEntries(reportPersisted, 1)
 			}
 		}
 	}
@@ -164,7 +202,7 @@ func monitorOutageDescription(results string) string {
 
 // processSingleOutage keeps at most one active outage created by this monitor for the sub-component.
 // It assumes one in-flight report per sub-component (one monitor, one request at a time).
-func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) error {
+func (p *reportEntryProcessor) processSingleOutage(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) error {
 	activeOutages, err := p.activeMonitorOutages(status.ComponentSlug, status.SubComponentSlug, monitorName, logger)
 	if err != nil {
 		return err
@@ -216,7 +254,7 @@ func (p *ComponentMonitorReportProcessor) processSingleOutage(status types.Compo
 }
 
 // processPerReason keeps one active outage per incoming probe reason (Type+Check).
-func (p *ComponentMonitorReportProcessor) processPerReason(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) error {
+func (p *reportEntryProcessor) processPerReason(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) error {
 	activeOutages, err := p.activeMonitorOutages(status.ComponentSlug, status.SubComponentSlug, monitorName, logger)
 	if err != nil {
 		return err
@@ -297,12 +335,13 @@ func (p *ComponentMonitorReportProcessor) activeMonitorOutages(componentSlug, su
 
 // resolveAbsentReportOutages ends absence outages opened by the absent-report checker for this sub-component.
 // Failures are logged rather than returned so service-health processing still runs; the next report retries.
-func (p *ComponentMonitorReportProcessor) resolveAbsentReportOutages(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) {
+func (p *reportEntryProcessor) resolveAbsentReportOutages(status types.ComponentMonitorReportComponentStatus, monitorName string, subComponent *types.SubComponent, now time.Time, logger *logrus.Entry) {
 	if !subComponent.Monitoring.AutoResolve {
 		return
 	}
 	absentOutages, err := p.outageManager.GetActiveOutagesDiscoveredFrom(status.ComponentSlug, status.SubComponentSlug, AbsentReportSource)
 	if err != nil {
+		p.writeFailed = true
 		logger.WithField("error", err).Error("Failed to query active absent-report outages")
 		return
 	}
@@ -314,29 +353,31 @@ func (p *ComponentMonitorReportProcessor) resolveAbsentReportOutages(status type
 	}
 }
 
-func (p *ComponentMonitorReportProcessor) resolveOutage(o *types.Outage, now time.Time, monitorName string, logger *logrus.Entry) {
+func (p *reportEntryProcessor) resolveOutage(o *types.Outage, now time.Time, monitorName string, logger *logrus.Entry) {
 	o.EndTime = sql.NullTime{Time: now, Valid: true}
 	outageLogger := logger.WithField("outage_id", o.ID)
 	if err := p.outageManager.UpdateOutage(o, monitorName); err != nil {
+		p.writeFailed = true
 		outageLogger.WithField("error", err).Error("Failed to resolve outage")
 		return
 	}
 	outageLogger.Info("Successfully auto-resolved outage")
 }
 
-func (p *ComponentMonitorReportProcessor) syncOutageDescription(o *types.Outage, description, monitorName string, logger *logrus.Entry) {
+func (p *reportEntryProcessor) syncOutageDescription(o *types.Outage, description, monitorName string, logger *logrus.Entry) {
 	if description == "" || o.Description == description {
 		return
 	}
 	o.Description = description
 	if err := p.outageManager.UpdateOutage(o, monitorName); err != nil {
+		p.writeFailed = true
 		logger.WithFields(logrus.Fields{"outage_id": o.ID, "error": err}).Error("Failed to update outage description")
 	}
 }
 
 // createOrReopenOutage reopens a matching outage inside the flap window, otherwise creates one.
 // reopenDescription, when non-nil, is written onto a reopened outage.
-func (p *ComponentMonitorReportProcessor) createOrReopenOutage(
+func (p *reportEntryProcessor) createOrReopenOutage(
 	status types.ComponentMonitorReportComponentStatus,
 	subComponent *types.SubComponent,
 	now time.Time,
@@ -359,7 +400,7 @@ func (p *ComponentMonitorReportProcessor) createOrReopenOutage(
 	return p.createMonitorOutage(status, subComponent, now, severity, description, reasons, monitorName, logger)
 }
 
-func (p *ComponentMonitorReportProcessor) reopenOutage(o *types.Outage, severity types.Severity, description *string, incoming []types.Reason, monitorName string, logger *logrus.Entry) {
+func (p *reportEntryProcessor) reopenOutage(o *types.Outage, severity types.Severity, description *string, incoming []types.Reason, monitorName string, logger *logrus.Entry) {
 	o.EndTime = sql.NullTime{Valid: false}
 	o.Severity = severity
 	if description != nil {
@@ -367,16 +408,18 @@ func (p *ComponentMonitorReportProcessor) reopenOutage(o *types.Outage, severity
 	}
 	outageLogger := logger.WithField("outage_id", o.ID)
 	if err := p.outageManager.UpdateOutage(o, monitorName); err != nil {
+		p.writeFailed = true
 		outageLogger.WithField("error", err).Error("Failed to reopen outage")
 		return
 	}
 	if err := p.appendMonitorEvidence(o, incoming, monitorName, logger); err != nil {
+		p.writeFailed = true
 		outageLogger.WithField("error", err).Error("Failed to append evidence to reopened outage")
 	}
 	outageLogger.Info("Reopened recently-closed outage due to recurring probe failure")
 }
 
-func (p *ComponentMonitorReportProcessor) createMonitorOutage(
+func (p *reportEntryProcessor) createMonitorOutage(
 	status types.ComponentMonitorReportComponentStatus,
 	subComponent *types.SubComponent,
 	now time.Time,
@@ -404,6 +447,7 @@ func (p *ComponentMonitorReportProcessor) createMonitorOutage(
 	}
 	distinct := types.NewReasons(nil, reasons)
 	if err := p.outageManager.CreateOutage(&outage, distinct, monitorName, ""); err != nil {
+		p.writeFailed = true
 		logger.WithField("error", err).Error("Failed to create outage")
 		return nil
 	}
@@ -473,9 +517,10 @@ func newReportedLinks(outageID uint, reported []types.ReportedLink, existing []t
 	return links
 }
 
-func (p *ComponentMonitorReportProcessor) applyReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, monitorName string, logger *logrus.Entry) {
+func (p *reportEntryProcessor) applyReportedLinks(outageID uint, reported []types.ReportedLink, existing []types.OutageLink, monitorName string, logger *logrus.Entry) {
 	for _, link := range newReportedLinks(outageID, reported, existing, logger) {
 		if err := p.outageManager.AddOutageLink(&link, monitorName); err != nil {
+			p.writeFailed = true
 			logger.WithFields(logrus.Fields{
 				"outage_id": outageID,
 				"url":       link.URL,

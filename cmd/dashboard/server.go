@@ -26,6 +26,7 @@ type Server struct {
 	corsOrigin    string
 	hmacSecret    []byte
 	httpServer    *http.Server
+	metrics       *dashboardMetrics
 }
 
 // NewServer creates a new Server instance
@@ -279,6 +280,9 @@ func (s *Server) setupRoutes() http.Handler {
 	}
 
 	router := mux.NewRouter()
+	if s.metrics != nil {
+		router.Use(captureRoute)
+	}
 	protectedRouter := router.Name("protected").Subrouter()
 	protectedRouter.Use(func(next http.Handler) http.Handler {
 		return newAuthMiddleware(s.logger, s.hmacSecret, s.configManager, next)
@@ -303,6 +307,9 @@ func (s *Server) setupRoutes() http.Handler {
 		handlers.AllowCredentials(),
 	)(router)
 
+	if s.metrics != nil {
+		corsHandler = s.metrics.instrumentAPI(corsHandler)
+	}
 	handler := s.loggingMiddleware(corsHandler)
 
 	return handler

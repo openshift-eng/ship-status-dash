@@ -39,4 +39,6 @@ For detailed documentation, see [`cmd/component-monitor/README.md`](cmd/componen
 
 ## Configuration
 
+Both Go services accept `--metrics-listen-address` (empty by default). Use a dedicated loopback address for local Prometheus, or an internal pod port for production scrapes. Never add this port to a public or OAuth ingress. See [core-ci monitoring and rollout](monitoring/core-ci/README.md) for metrics, Grafana, database signals, and alert validation.
+
 The dashboard reads component definitions and settings from a YAML config file (synced from openshift/release via git-sync in production). This includes component owners, monitoring config, and `trusted_delegators` for delegated write authorization. Set `exclude_from_main_outage_well: true` on a sub-component to keep it out of the home-page In Outage well and the ship-logo fire indicator. `team_slos` defines per-team SLO objectives. See [API_ENDPOINTS.md](API_ENDPOINTS.md) for endpoint details.

@@ -1,0 +1,57 @@
+package main
+
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+const (
+	outcomeTimeout  = "timeout"
+	outcomeCanceled = "canceled"
+)
+
+type monitorMetrics struct {
+	cycles             *prometheus.CounterVec
+	cycleDuration      *prometheus.HistogramVec
+	lastCompletion     prometheus.Gauge
+	cycleCadence       prometheus.Gauge
+	collectionTimeouts prometheus.Counter
+	probes             *prometheus.CounterVec
+	probeDuration      *prometheus.HistogramVec
+	posts              *prometheus.CounterVec
+	postDuration       *prometheus.HistogramVec
+}
+
+func newMonitorMetrics(registry *prometheus.Registry) *monitorMetrics {
+	metrics := &monitorMetrics{
+		cycles: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_cycles_total", Help: "Completed orchestrator cycles by outcome."}, []string{"outcome"}),
+		cycleDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_cycle_duration_seconds", Help: "Orchestration and delivery time per cycle.",
+			Buckets: []float64{0.01, 0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600}}, []string{"outcome"}),
+		lastCompletion:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_monitor_last_cycle_completed_timestamp_seconds", Help: "Unix timestamp of the last completed cycle, or zero before the first cycle."}),
+		cycleCadence:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_monitor_cycle_interval_seconds", Help: "Configured interval in seconds between orchestrator cycles."}),
+		collectionTimeouts: prometheus.NewCounter(prometheus.CounterOpts{Name: "ship_monitor_collection_timeouts_total", Help: "Cycles whose probe collection deadline expired, independently of delivery."}),
+		probes:             prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_probes_total", Help: "Probe executions by type and observed outcome."}, []string{"probe_type", "outcome"}),
+		probeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_probe_duration_seconds", Help: "Time until a probe result or collection deadline.",
+			Buckets: []float64{0.01, 0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600}}, []string{"probe_type", "outcome"}),
+		posts: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_report_posts_total", Help: "Report POST attempts by delivery outcome."}, []string{"outcome"}),
+		postDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_report_post_duration_seconds", Help: "Elapsed time for attempted report POSTs.",
+			Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30}}, []string{"outcome"}),
+	}
+	registry.MustRegister(metrics.cycles, metrics.cycleDuration, metrics.lastCompletion, metrics.cycleCadence,
+		metrics.collectionTimeouts, metrics.probes, metrics.probeDuration, metrics.posts, metrics.postDuration)
+	return metrics
+}
+
+func (m *monitorMetrics) observeProbe(probeType, outcome string, elapsed time.Duration) {
+	if m == nil {
+		return
+	}
+	switch probeType {
+	case ProbeTypeHTTP, ProbeTypePrometheus, ProbeTypeSystemd, ProbeTypeJUnit, ProbeTypeJira:
+	default:
+		probeType = "unknown"
+	}
+	m.probes.WithLabelValues(probeType, outcome).Inc()
+	m.probeDuration.WithLabelValues(probeType, outcome).Observe(elapsed.Seconds())
+}

@@ -1,0 +1,67 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ship-status
+  namespace: ci-monitoring
+  labels:
+    ci.openshift.io/gitops-managed: 'true'
+    dashboards: ci-monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: ci-monitoring
+  json: |
+    {
+      "title": "SHIP Status / core-ci",
+      "uid": "ship-status-core-ci",
+      "schemaVersion": 38,
+      "refresh": "30s",
+      "time": {"from": "now-6h", "to": "now"},
+      "panels": [
+        {"id": 1, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Cycle progress by monitor (seconds)", "gridPos": {"x":0,"y":0,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"time() - (ship_monitor_last_cycle_completed_timestamp_seconds{clusterName=\"core-ci\"} > 0)","legendFormat":"{{pod}} last completion"},
+          {"refId":"B","expr":"ship_monitor_cycle_interval_seconds{clusterName=\"core-ci\"}","legendFormat":"{{pod}} cadence"}]},
+        {"id": 2, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Cycles and collection deadlines / s", "gridPos": {"x":12,"y":0,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"rate(ship_monitor_cycles_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} {{outcome}}"},
+          {"refId":"B","expr":"rate(ship_monitor_collection_timeouts_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} collection timeout"}]},
+        {"id": 3, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Probes / s by type and outcome", "gridPos": {"x":0,"y":7,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"rate(ship_monitor_probes_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} {{probe_type}} {{outcome}}"}]},
+        {"id": 4, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Report POST attempts / s", "gridPos": {"x":12,"y":7,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"rate(ship_monitor_report_posts_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} {{outcome}}"}]},
+        {"id": 5, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Dashboard API errors and ingestion entries / s", "gridPos": {"x":0,"y":14,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"sum by (route,method,status_class) (rate(ship_dashboard_http_requests_total{clusterName=\"core-ci\",status_class=~\"4xx|5xx\"}[5m]))","legendFormat":"{{method}} {{route}} {{status_class}}"},
+          {"refId":"B","expr":"sum by (outcome) (rate(ship_dashboard_report_entries_total{clusterName=\"core-ci\"}[5m]))","legendFormat":"entries {{outcome}}"}]},
+        {"id": 6, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Dashboard API p95 (seconds)", "gridPos": {"x":12,"y":14,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"histogram_quantile(0.95, sum by (le,route,method) (rate(ship_dashboard_http_request_duration_seconds_bucket{clusterName=\"core-ci\"}[5m])))","legendFormat":"{{method}} {{route}}"}]},
+        {"id": 7, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "state-timeline", "title": "Report freshness by sub-component", "gridPos": {"x":0,"y":21,"w":16,"h":9},
+          "fieldConfig":{"defaults":{"mappings":[{"type":"value","options":{"0":{"text":"Fresh","color":"green"},"1":{"text":"Stale","color":"red"},"2":{"text":"Never reported","color":"yellow"},"3":{"text":"Cache unavailable","color":"gray"}}}]},"overrides":[]}, "targets": [
+          {"refId":"A","expr":"ship:report_freshness:state{clusterName=\"core-ci\"}","legendFormat":"{{component}} / {{sub_component}}"}]},
+        {"id": 8, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Scrape and report cache availability", "gridPos": {"x":16,"y":21,"w":8,"h":9}, "targets": [
+          {"refId":"A","expr":"up{clusterName=\"core-ci\",job=~\"ship-status-(dashboard|component-monitor)\"}","legendFormat":"{{pod}} scrape"},
+          {"refId":"B","expr":"ship_dashboard_report_cache_available{clusterName=\"core-ci\"}","legendFormat":"{{pod}} cache"}]},
+        {"id": 9, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Application pool connections by dashboard replica", "gridPos": {"x":0,"y":30,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"{clusterName=\"core-ci\",__name__=~\"ship_dashboard_db_pool_(open|in_use|idle|max_open)_connections\"}","legendFormat":"{{pod}} {{__name__}}"}]},
+        {"id": 10, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Application pool wait count / s and wait seconds / s", "gridPos": {"x":12,"y":30,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"rate(ship_dashboard_db_pool_wait_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} waits / s"},
+          {"refId":"B","expr":"rate(ship_dashboard_db_pool_wait_seconds_total{clusterName=\"core-ci\"}[5m])","legendFormat":"{{pod}} wait seconds / s"}]},
+        {"id": 11, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Repository operation p95 (seconds, includes pool wait)", "gridPos": {"x":0,"y":37,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"histogram_quantile(0.95, sum by (le,pod,operation) (rate(ship_dashboard_db_operation_duration_seconds_bucket{clusterName=\"core-ci\"}[5m])))","legendFormat":"{{pod}} {{operation}}"}]},
+        {"id": 12, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Repository operations / s by outcome", "gridPos": {"x":12,"y":37,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"sum by (pod,operation,outcome) (rate(ship_dashboard_db_operation_duration_seconds_count{clusterName=\"core-ci\"}[5m]))","legendFormat":"{{pod}} {{operation}} {{outcome}}"}]},
+        {"id": 13, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "PostgreSQL server connection utilization and CPU (ratio)", "gridPos": {"x":0,"y":44,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"ship_postgres_server_connections{clusterName=\"core-ci\"} / on (clusterName,db_instance) ship_postgres_server_max_connections{clusterName=\"core-ci\"}","legendFormat":"{{db_instance}} connections"},
+          {"refId":"B","expr":"ship_postgres_server_cpu_ratio{clusterName=\"core-ci\"}","legendFormat":"{{db_instance}} CPU"}]},
+        {"id": 14, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "PostgreSQL server locks and deadlocks", "gridPos": {"x":12,"y":44,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"ship_postgres_server_lock_waits{clusterName=\"core-ci\"}","legendFormat":"{{db_instance}} waiting locks"},
+          {"refId":"B","expr":"increase(ship_postgres_server_deadlocks_total{clusterName=\"core-ci\"}[1h])","legendFormat":"{{db_instance}} deadlocks / 1h"}]},
+        {"id": 15, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "PostgreSQL server disk I/O latency (seconds)", "gridPos": {"x":0,"y":51,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"ship_postgres_server_disk_io_latency_seconds{clusterName=\"core-ci\"}","legendFormat":"{{db_instance}} {{direction}}"}]},
+        {"id": 16, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "PostgreSQL server free storage (bytes)", "gridPos": {"x":12,"y":51,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"ship_postgres_server_storage_free_bytes{clusterName=\"core-ci\"}","legendFormat":"{{db_instance}}"}]},
+        {"id": 17, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Go goroutines and pod container restarts", "gridPos": {"x":0,"y":58,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"go_goroutines{clusterName=\"core-ci\",job=~\"ship-status-(dashboard|component-monitor)\"}","legendFormat":"{{pod}} goroutines"},
+          {"refId":"B","expr":"increase(kube_pod_container_status_restarts_total{clusterName=\"core-ci\",namespace=\"ship-status\"}[1h])","legendFormat":"{{pod}}/{{container}} restarts / 1h"}]},
+        {"id": 18, "datasource":{"type":"prometheus","uid":"thanos-query"}, "type": "timeseries", "title": "Pod CPU usage (cores)", "gridPos": {"x":12,"y":58,"w":12,"h":7}, "targets": [
+          {"refId":"A","expr":"sum by (pod,container) (rate(container_cpu_usage_seconds_total{clusterName=\"core-ci\",namespace=\"ship-status\",container!=\"\",container!=\"POD\"}[5m]))","legendFormat":"{{pod}}/{{container}}"}]}
+      ]
+    }
