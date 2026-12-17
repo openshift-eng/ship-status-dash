@@ -175,4 +175,4 @@ Outage responses that include `reasons` list them oldest first. Each reason's `C
 
 ## Internal Metrics
 
-`GET /metrics` serves Prometheus on the dedicated listener configured by `--metrics-listen-address` in the dashboard and component monitor. This is not served by the API listener, public ingress, or OAuth ingress. See the [monitoring runbook](monitoring/core-ci/README.md).
+`GET /metrics` serves Prometheus on the dedicated listener configured by `--metrics-listen-address` in the dashboard and component monitor. This is not served by the API listener, public ingress, or OAuth ingress.

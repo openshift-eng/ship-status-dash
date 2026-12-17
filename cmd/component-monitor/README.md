@@ -19,7 +19,7 @@ The component-monitor runs as a standalone service that:
 - Creates probers for each configured component/sub-component
 - Wakes on the instance `frequency`, starts only probes that are due, and reports those results
 - Sends probe results to the dashboard API via HTTP POST requests
-- Serves `/health` and can expose `/metrics` on a separate internal listener with `--metrics-listen-address`. See the [monitoring runbook](../../monitoring/core-ci/README.md).
+- Serves `/health` and can expose `/metrics` on a separate internal listener with `--metrics-listen-address`.
 
 ## Probe scheduling
 
