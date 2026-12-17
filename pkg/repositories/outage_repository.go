@@ -29,7 +29,7 @@ type OutageRepository interface {
 	GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error)
 	GetActiveOutagesDiscoveredFrom(componentSlug, subComponentSlug, discoveredFrom string) ([]types.Outage, error)
 	FindReopenableOutage(componentSlug, subComponentSlug, createdBy string, since time.Time, reasons []types.Reason) (*types.Outage, error)
-	AppendReasons(outageID uint, reasons []types.Reason) error
+	AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error
 
 	GetOutagesDuring(queryStart, queryEnd time.Time, refs []types.SubComponentRef) ([]types.Outage, error)
 	GetActiveSuspectedOutages(componentSlug, subComponentSlug string) ([]types.Outage, error)
@@ -95,11 +95,7 @@ func (r *gormOutageRepository) SaveOutage(outage *types.Outage, user string) err
 // Returns gorm.ErrRecordNotFound if the outage is not found.
 func (r *gormOutageRepository) GetOutageByID(componentSlug, subComponentSlug string, outageID uint) (*types.Outage, error) {
 	var outage types.Outage
-	err := r.db.Preload("Reasons").Preload("SlackThreads").
-		Preload("TriageNotes", func(db *gorm.DB) *gorm.DB {
-			return db.Order("created_at ASC, id ASC")
-		}).
-		Preload("Links").Preload("Relationships.RelatedOutage").
+	err := r.db.Scopes(types.PreloadOutageDetails).Preload("Relationships.RelatedOutage").
 		Where("id = ? AND component_name = ? AND sub_component_name = ?", outageID, componentSlug, subComponentSlug).
 		First(&outage).Error
 	return &outage, err
@@ -109,7 +105,7 @@ func (r *gormOutageRepository) GetOutageByID(componentSlug, subComponentSlug str
 // Reasons are preloaded.
 func (r *gormOutageRepository) GetOutagesForSubComponent(componentSlug, subComponentSlug string) ([]types.Outage, error) {
 	var outages []types.Outage
-	err := r.db.Preload("Reasons").Scopes(excludeSuspected).
+	err := r.db.Scopes(types.PreloadReasons, excludeSuspected).
 		Where("component_name = ? AND sub_component_name = ?", componentSlug, subComponentSlug).
 		Order("start_time DESC").
 		Find(&outages).Error
@@ -120,7 +116,7 @@ func (r *gormOutageRepository) GetOutagesForSubComponent(componentSlug, subCompo
 // Reasons are preloaded.
 func (r *gormOutageRepository) GetOutagesForComponent(componentSlug string, subComponentSlugs []string) ([]types.Outage, error) {
 	var outages []types.Outage
-	err := r.db.Preload("Reasons").Scopes(excludeSuspected).
+	err := r.db.Scopes(types.PreloadReasons, excludeSuspected).
 		Where("component_name = ? AND sub_component_name IN ?", componentSlug, subComponentSlugs).
 		Order("start_time DESC").
 		Find(&outages).Error
@@ -203,7 +199,7 @@ func (r *gormOutageRepository) GetStaleSuspectedOutages(cutoff time.Time) ([]typ
 // An outage is considered active if its end_time is NULL.
 func (r *gormOutageRepository) GetActiveOutagesCreatedBy(componentSlug, subComponentSlug, createdBy string) ([]types.Outage, error) {
 	var activeOutages []types.Outage
-	err := r.db.Preload("Reasons").Preload("Links").
+	err := r.db.Scopes(types.PreloadReasons).Preload("Links").
 		Where("component_name = ? AND sub_component_name = ? AND end_time IS NULL AND created_by = ?",
 			componentSlug, subComponentSlug, createdBy).
 		Find(&activeOutages).Error
@@ -222,20 +218,14 @@ func (r *gormOutageRepository) GetActiveOutagesDiscoveredFrom(componentSlug, sub
 	return activeOutages, err
 }
 
-// AppendReasons creates new reason records for an existing outage.
-func (r *gormOutageRepository) AppendReasons(outageID uint, reasons []types.Reason) error {
-	if len(reasons) == 0 {
+// AppendOutageEvidence appends prefiltered evidence and audits both associations through the outage update hooks.
+func (r *gormOutageRepository) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error {
+	if len(reasons) == 0 && len(links) == 0 {
 		return nil
 	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		for _, reason := range reasons {
-			reason.OutageID = outageID
-			if err := tx.Create(&reason).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	outage := types.Outage{Model: gorm.Model{ID: outageID}, Reasons: reasons, Links: links}
+	return r.db.WithContext(context.WithValue(context.Background(), types.CurrentUserKey, user)).
+		Model(&outage).Select("UpdatedAt", "Reasons", "Links").Updates(&outage).Error
 }
 
 // FindReopenableOutage returns the most recently-closed outage within the flap window that
@@ -251,7 +241,7 @@ func (r *gormOutageRepository) FindReopenableOutage(componentSlug, subComponentS
 		reasonArgs = append(reasonArgs, reason.Type, reason.Check)
 	}
 	var outage types.Outage
-	err := r.db.Preload("Reasons").Preload("Links").
+	err := r.db.Scopes(types.PreloadReasons).Preload("Links").
 		Joins("JOIN reasons r ON r.outage_id = outages.id AND r.deleted_at IS NULL").
 		Where("outages.component_name = ? AND outages.sub_component_name = ? AND outages.created_by = ? AND outages.end_time IS NOT NULL AND outages.end_time >= ?",
 			componentSlug, subComponentSlug, createdBy, since.UTC()).
@@ -274,7 +264,7 @@ func (r *gormOutageRepository) GetOutagesDuring(queryStart, queryEnd time.Time, 
 	}
 	qs := queryStart.UTC()
 	qe := queryEnd.UTC()
-	q := r.db.Preload("Reasons").Scopes(excludeSuspected).
+	q := r.db.Scopes(types.PreloadReasons, excludeSuspected).
 		Where("start_time <= ? AND (end_time IS NULL OR end_time > ?)", qe, qs)
 	q = applyRefsFilter(q, refs)
 	var outages []types.Outage

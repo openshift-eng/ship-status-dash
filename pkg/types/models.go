@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/pkg/utils"
 )
@@ -75,6 +76,15 @@ const (
 	CheckTypeJUnit      CheckType = "junit"
 	CheckTypeJira       CheckType = "jira"
 )
+
+func (checkType CheckType) Validate() error {
+	switch checkType {
+	case CheckTypePrometheus, CheckTypeHTTP, CheckTypeSystemd, CheckTypeJUnit, CheckTypeJira:
+		return nil
+	default:
+		return fmt.Errorf("invalid type %q", checkType)
+	}
+}
 
 // Outage represents a component outage with tracking information for incident management.
 type Outage struct {
@@ -177,7 +187,7 @@ func (o *Outage) before(db *gorm.DB) error {
 	}
 
 	var old Outage
-	if err := db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&old, o.ID).Error; err != nil {
+	if err := db.Scopes(PreloadOutageDetails).First(&old, o.ID).Error; err != nil {
 		return err
 	}
 
@@ -216,7 +226,7 @@ func (o *Outage) after(db *gorm.DB, operation OperationType) error {
 	var newTriageJSON []byte
 	if operation != Delete {
 		var fresh Outage
-		if err := db.Preload("Reasons").Preload("SlackThreads").Preload("TriageNotes").Preload("Links").Preload("Relationships").First(&fresh, o.ID).Error; err != nil {
+		if err := db.Scopes(PreloadOutageDetails).First(&fresh, o.ID).Error; err != nil {
 			return fmt.Errorf("failed to reload outage for audit: %w", err)
 		}
 		normalizeOutageTimesUTC(&fresh)
@@ -286,6 +296,39 @@ type Reason struct {
 	// Links are accepted on component-monitor reports and copied onto the outage
 	// as outage_links. They are not stored on the reasons table.
 	Links []ReportedLink `json:"links,omitempty" gorm:"-"`
+}
+
+// PreloadReasons loads reasons oldest first, with insertion order breaking timestamp ties.
+func PreloadReasons(db *gorm.DB) *gorm.DB {
+	return db.Preload("Reasons", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC, id ASC") })
+}
+
+// PreloadOutageDetails loads the associations used by outage details and audit snapshots.
+func PreloadOutageDetails(db *gorm.DB) *gorm.DB {
+	return db.Scopes(PreloadReasons).Preload("SlackThreads").
+		Preload("TriageNotes", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC, id ASC") }).
+		Preload("Links").Preload("Relationships")
+}
+
+// NewReasons returns the first incoming reason for each Type and Check not already present.
+func NewReasons(existing, incoming []Reason) []Reason {
+	type identity struct {
+		checkType CheckType
+		check     string
+	}
+	seen := sets.New[identity]()
+	for _, reason := range existing {
+		seen.Insert(identity{reason.Type, reason.Check})
+	}
+	var added []Reason
+	for _, reason := range incoming {
+		key := identity{reason.Type, reason.Check}
+		if !seen.Has(key) {
+			seen.Insert(key)
+			added = append(added, reason)
+		}
+	}
+	return added
 }
 
 // ComponentReportPing represents a ping report from a component monitor.

@@ -60,6 +60,8 @@ Set the dashboard sub-component `monitoring.frequency` to the same resolved cade
 
 The absent-report checker only opens `absent-monitored-component-report` outages. It waits 5x its check interval after dashboard startup before its first check. The dashboard resolves those outages as soon as it receives the next report for that sub-component, healthy or not, when `monitoring.auto_resolve` is true. Service-health outages opened from report contents are managed separately.
 
+In the default single-outage mode, an unhealthy report adds new probe reasons and links to the outage that was active when processing began. If the outage is resolved during processing, the append leaves it resolved. The next unhealthy report can reopen a matching outage resolved within one hour or create a new outage if none matches. Each `(type, check)` is recorded once per outage with its original results and first-reported time. The outage details show this history oldest first. `monitoring.outage_per_reason` continues to track each reason as a separate outage. See [Component Monitor Reports](../../API_ENDPOINTS.md#component-monitor-reports) for the required reason fields.
+
 ## JUnit monitor (`junit_monitor`)
 
 Use this for Prow jobs that write a JUnit file into `test-platform-results-public` (or another GCS bucket), under `logs/<job>/`. Every monitor names its jobs and the artifact path. There is no default job list or artifact path.

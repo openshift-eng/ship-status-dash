@@ -66,6 +66,8 @@ Write endpoints support delegated authorization via the `X-Acting-For` HTTP head
 
 ### Outages
 
+Outage responses that include `reasons` list them oldest first. Each reason's `CreatedAt` is its first-reported timestamp for component-monitor outages.
+
 - **GET** `/api/components/{componentName}/outages` - Get all outages for a component
   - **Public:** Yes
 
@@ -166,4 +168,7 @@ Write endpoints support delegated authorization via the `X-Acting-For` HTTP head
 
 - **POST** `/api/component-monitor/report` - Submit component monitor status report
   - **Public:** No (requires service account authentication)
+  - Every `reasons[]` entry requires a `type` (`prometheus`, `http`, `systemd`, `junit`, or `jira`) and a non-blank `check`. Invalid reason identities reject the entire report with HTTP 400 before any status is processed.
+  - In single-outage mode, an unhealthy report appends previously unseen `(type, check)` reasons to the outage that was active when processing began. A concurrent resolution is preserved. If the next report is still unhealthy, it can reopen a matching outage resolved within one hour or create a new outage if none matches. Repeated identities keep their original results and `CreatedAt`, but can still contribute new links. `outage_per_reason` mode still tracks reasons separately.
+  - Errors while appending evidence to the outage selected as active in single-outage mode are logged and collected. Processing continues with the remaining statuses, and the endpoint returns HTTP 500 if any append failed. Successful updates are not rolled back.
   - Each `reasons[]` entry may include `links`, an array of `{url, link_type}`. Valid `link_type` values are `incident_channel_thread`, `rca`, `jira`, and `other` (default if omitted). When an outage is created, reopened, or updated from the report, new URLs become outage links. They are not stored on the reason row.

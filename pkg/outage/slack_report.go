@@ -7,6 +7,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"ship-status-dash/pkg/config"
 	"ship-status-dash/pkg/repositories"
@@ -233,12 +234,20 @@ func (r *SlackReporter) formatUpdateMessage(outage *types.Outage, oldOutage *typ
 	}
 
 	if len(outage.Links) > len(oldOutage.Links) {
-		newLink := outage.Links[len(outage.Links)-1]
-		label := newLink.URL
-		if newLink.Description != "" {
-			label = newLink.Description
+		existing := sets.New[uint]()
+		for _, link := range oldOutage.Links {
+			existing.Insert(link.ID)
 		}
-		changes = append(changes, fmt.Sprintf("Link added: <%s|%s>", newLink.URL, label))
+		for _, link := range outage.Links {
+			if existing.Has(link.ID) {
+				continue
+			}
+			label := link.URL
+			if link.Description != "" {
+				label = link.Description
+			}
+			changes = append(changes, fmt.Sprintf("Link added: <%s|%s>", link.URL, label))
+		}
 	} else if len(outage.Links) == len(oldOutage.Links) && len(outage.Links) > 0 {
 		for i := range outage.Links {
 			if i < len(oldOutage.Links) && outage.Links[i].URL != oldOutage.Links[i].URL {

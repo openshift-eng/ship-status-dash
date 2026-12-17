@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -1401,61 +1405,99 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 	}
 }
 
-func TestNewReasons(t *testing.T) {
-	prometheus := types.Reason{Type: types.CheckTypePrometheus, Check: "up == 0"}
-	http := types.Reason{Type: types.CheckTypeHTTP, Check: "status != 200"}
-	systemd := types.Reason{Type: types.CheckTypeSystemd, Check: "service-down"}
-
-	tests := []struct {
-		name     string
-		existing []types.Reason
-		incoming []types.Reason
-		want     []types.Reason
+func TestPostComponentMonitorReportJSON_RejectsMalformedReasons(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		reason types.Reason
 	}{
-		{
-			name:     "probe has reason not in outage",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{http},
-			want:     []types.Reason{http},
-		},
-		{
-			name:     "probe has same reasons as outage",
-			existing: []types.Reason{prometheus, http},
-			incoming: []types.Reason{prometheus, http},
-			want:     nil,
-		},
-		{
-			name:     "probe has both matching and new reasons",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{prometheus, http},
-			want:     []types.Reason{http},
-		},
-		{
-			name:     "outage has no existing reasons",
-			existing: nil,
-			incoming: []types.Reason{prometheus, http},
-			want:     []types.Reason{prometheus, http},
-		},
-		{
-			name:     "probe has no reasons",
-			existing: []types.Reason{prometheus},
-			incoming: nil,
-			want:     nil,
-		},
-		{
-			name:     "probe has multiple reasons not in outage",
-			existing: []types.Reason{prometheus},
-			incoming: []types.Reason{http, systemd},
-			want:     []types.Reason{http, systemd},
-		},
-	}
-
-	for _, tt := range tests {
+		{"unknown type", types.Reason{Type: "unknown", Check: "health"}},
+		{"missing type", types.Reason{Check: "health"}},
+		{"missing check", types.Reason{Type: types.CheckTypeHTTP}},
+		{"blank check", types.Reason{Type: types.CheckTypeHTTP, Check: " \t "}},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := newReasons(tt.existing, tt.incoming)
-			assert.Equal(t, tt.want, got)
+			manager := &outage.MockOutageManager{}
+			pings := &repositories.MockComponentPingRepository{}
+			cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
+			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil)
+			valid := singleStatusReport(types.StatusDown, types.Reason{Type: types.CheckTypeHTTP, Check: "health"})
+			malformed := singleStatusReport(types.StatusDown, tt.reason)
+			valid.Statuses = append(valid.Statuses, malformed.Statuses...)
+			body, err := json.Marshal(valid)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/component-monitor/report", bytes.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), userContextKey, "test-sa"))
+			recorder := httptest.NewRecorder()
+			handler.PostComponentMonitorReportJSON(recorder, req)
+			assert.Equal(t, http.StatusBadRequest, recorder.Code)
+			assert.Empty(t, pings.UpsertedPings)
+			assert.Empty(t, manager.CreatedOutages)
+			assert.Empty(t, manager.UpdatedOutages)
 		})
 	}
+}
+
+func TestComponentMonitorReportProcessor_ProcessSingleOutage_AppendsLinkForRepeatedReason(t *testing.T) {
+	const url string = "https://example.com/incident"
+	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	active := serviceHealthOutage(7)
+	active.Reasons = []types.Reason{reason}
+	manager := &outage.MockOutageManager{ActiveOutagesCreatedBy: []types.Outage{active}}
+	processor := &ComponentMonitorReportProcessor{outageManager: manager}
+	sub := &repositories.TestConfig(true, false).Components[0].Subcomponents[0]
+	reason.Links = []types.ReportedLink{{URL: url}}
+	status := singleStatusReport(types.StatusDown, reason).Statuses[0]
+	require.NoError(t, processor.processSingleOutage(status, active.CreatedBy, sub, time.Now(), logrus.NewEntry(logrus.New())))
+	require.Len(t, manager.AddedLinks, 1)
+	assert.Equal(t, url, manager.AddedLinks[0].URL)
+	assert.Equal(t, active.ID, manager.AddedLinks[0].OutageID)
+}
+
+func TestComponentMonitorReportProcessor_Process_ContinuesAfterAppendFailures(t *testing.T) {
+	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	report := singleStatusReport(types.StatusDown, reason)
+	firstStatus := report.Statuses[0]
+	secondStatus, lastStatus := firstStatus, firstStatus
+	secondStatus.SubComponentSlug = "second-subcomponent"
+	lastStatus.SubComponentSlug = "last-subcomponent"
+	report.Statuses = append(report.Statuses, secondStatus, lastStatus)
+
+	cfg := repositories.TestConfig(true, false)
+	component := cfg.Components[0]
+	for _, status := range report.Statuses[1:] {
+		sub := component.Subcomponents[0]
+		sub.Slug = status.SubComponentSlug
+		component.Subcomponents = append(component.Subcomponents, sub)
+	}
+
+	first := serviceHealthOutage(7)
+	second := serviceHealthOutage(8)
+	second.SubComponentName = secondStatus.SubComponentSlug
+	active := map[string][]types.Outage{
+		firstStatus.SubComponentSlug:  {first},
+		secondStatus.SubComponentSlug: {second},
+	}
+	firstErr := errors.New("could not save reason")
+	secondErr := errors.New("could not save audit log")
+	appendErrors := map[uint]error{first.ID: firstErr, second.ID: secondErr}
+	manager := &outage.MockOutageManager{
+		GetActiveOutagesCreatedByFn: func(_, subComponentSlug, _ string) ([]types.Outage, error) {
+			return active[subComponentSlug], nil
+		},
+		AppendOutageEvidenceFn: func(outageID uint, _ []types.Reason, _ []types.OutageLink, _ string) error {
+			return appendErrors[outageID]
+		},
+	}
+	pingRepo := &repositories.MockComponentPingRepository{}
+	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logrus.New())
+
+	err := processor.Process(report)
+	require.ErrorIs(t, err, firstErr)
+	require.ErrorIs(t, err, secondErr)
+	assert.Empty(t, manager.UpdatedOutages)
+	require.Len(t, pingRepo.UpsertedPings, len(report.Statuses))
+	require.Len(t, manager.CreatedOutages, 1)
+	assert.Equal(t, lastStatus.SubComponentSlug, manager.CreatedOutages[0].Outage.SubComponentName)
 }
 
 type resolvedOutage struct {

@@ -3,6 +3,7 @@ package outage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"ship-status-dash/pkg/types"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -353,6 +355,94 @@ func TestOutageManager_UpdateOutage(t *testing.T) {
 			assert.Equal(t, "CREATE", logs[1].Operation)
 			assert.Equal(t, "test-user", logs[1].User)
 		})
+	}
+}
+
+func TestOutageManager_AppendOutageEvidence(t *testing.T) {
+	const monitor string = "test-monitor"
+	start := time.Date(2026, time.August, 10, 12, 30, 0, 0, time.UTC)
+	incident := types.Outage{
+		ComponentName:    "component",
+		SubComponentName: "sub-component",
+		Severity:         types.SeverityDown,
+		Description:      "Monitor detected outage",
+		StartTime:        start,
+		DiscoveredFrom:   "component-monitor",
+		CreatedBy:        monitor,
+	}
+	first := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	first.CreatedAt = start
+	late := types.Reason{Type: types.CheckTypeHTTP, Check: "readiness", Results: "unavailable"}
+	late.CreatedAt = start.Add(2 * time.Minute)
+	early := types.Reason{Type: types.CheckTypePrometheus, Check: "up == 0", Results: "no healthy targets"}
+	early.CreatedAt = start.Add(time.Minute)
+	link := types.OutageLink{URL: "https://example.com/incident", LinkType: types.LinkTypeOther}
+	end := sql.NullTime{Time: start.Add(3 * time.Minute), Valid: true}
+
+	tests := []struct {
+		name        string
+		end         sql.NullTime
+		reasons     []types.Reason
+		links       []types.OutageLink
+		wantReasons []types.Reason
+		wantLinks   int
+		wantLogs    int
+	}{
+		{"active outage appends new reasons and links", sql.NullTime{}, []types.Reason{late, early}, []types.OutageLink{link}, []types.Reason{first, early, late}, 1, 2},
+		{"active outage accepts a link without a new reason", sql.NullTime{}, nil, []types.OutageLink{link}, []types.Reason{first}, 1, 2},
+		{"active outage with no new evidence needs no audit update", sql.NullTime{}, nil, nil, []types.Reason{first}, 0, 1},
+		{"resolved outage appends evidence without changing its end time", end, []types.Reason{late}, []types.OutageLink{link}, []types.Reason{first, late}, 1, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := &DBOutageManager{db: setupTestDB(t)}
+			initial := incident
+			initial.EndTime = tt.end
+			require.NoError(t, manager.CreateOutage(&initial, []types.Reason{first}, monitor, ""))
+			require.NoError(t, manager.AppendOutageEvidence(initial.ID, tt.reasons, tt.links, monitor))
+
+			got, err := manager.GetOutageByID(initial.ComponentName, initial.SubComponentName, initial.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.end, got.EndTime)
+			assert.Equal(t, initial.Description, got.Description)
+			for index := range tt.wantReasons {
+				tt.wantReasons[index].OutageID = initial.ID
+			}
+			assert.Empty(t, cmp.Diff(tt.wantReasons, got.Reasons, cmpopts.IgnoreFields(gorm.Model{}, "ID", "UpdatedAt")), "stored reasons mismatch (-want +got)")
+			require.Len(t, got.Links, tt.wantLinks)
+
+			logs, err := manager.GetOutageAuditLogs(initial.ID)
+			require.NoError(t, err)
+			require.Len(t, logs, tt.wantLogs)
+			if tt.wantLinks == 0 {
+				return
+			}
+			assert.Equal(t, link.URL, got.Links[0].URL)
+			assert.Equal(t, string(types.Update), logs[0].Operation)
+			assert.Equal(t, monitor, logs[0].User)
+			var before, after types.Outage
+			require.NoError(t, json.Unmarshal(logs[0].Old, &before))
+			require.Len(t, before.Reasons, 1)
+			assert.Equal(t, first.Check, before.Reasons[0].Check)
+			assert.Empty(t, before.Links)
+			require.NoError(t, json.Unmarshal(logs[0].New, &after))
+			assert.Empty(t, cmp.Diff(got.Reasons, after.Reasons, testhelper.ReasonCompareOptions()))
+			require.Len(t, after.Links, 1)
+			assert.Equal(t, link.URL, after.Links[0].URL)
+		})
+	}
+}
+
+func TestOutageManager_AppendOutageEvidence_MissingOutage(t *testing.T) {
+	db := setupTestDB(t)
+	manager := &DBOutageManager{db: db}
+	reason := types.Reason{Type: types.CheckTypeHTTP, Check: "health", Results: "timeout"}
+	link := types.OutageLink{URL: "https://example.com/incident", LinkType: types.LinkTypeOther}
+	require.ErrorIs(t, manager.AppendOutageEvidence(1, []types.Reason{reason}, []types.OutageLink{link}, "test-monitor"), gorm.ErrRecordNotFound)
+	for _, model := range []any{&types.Reason{}, &types.OutageLink{}, &types.OutageAuditLog{}} {
+		var count int64
+		require.NoError(t, db.Model(model).Count(&count).Error)
+		assert.Zero(t, count, "unexpected rows in %T", model)
 	}
 }
 
@@ -870,6 +960,17 @@ func TestOutageManager_AddOutageLink(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Contains(t, msgs[1].Text, "Link added:")
 	assert.Contains(t, msgs[1].Text, "https://example.com/rca")
+
+	firstURL, secondURL := "https://example.com/first", "https://example.com/second"
+	require.NoError(t, tm.manager.AppendOutageEvidence(outage.ID, nil, []types.OutageLink{
+		{URL: firstURL, LinkType: types.LinkTypeOther},
+		{URL: secondURL, LinkType: types.LinkTypeOther},
+	}, "test-monitor"))
+	msgs = tm.mockServer.PostedMessages()
+	require.Len(t, msgs, 3)
+	assert.Contains(t, msgs[2].Text, firstURL)
+	assert.Contains(t, msgs[2].Text, secondURL)
+	assert.NotContains(t, msgs[2].Text, link.URL)
 }
 
 func TestOutageManager_UpdateOutageLink(t *testing.T) {

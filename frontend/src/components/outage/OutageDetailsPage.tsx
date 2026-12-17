@@ -686,6 +686,12 @@ const OutageDetailsPage = () => {
                       <ReasonValue variant="body2">{reason.check}</ReasonValue>
                     </Box>
                     <Box>
+                      <ReasonLabel variant="caption">First Reported</ReasonLabel>
+                      <ReasonValue variant="body2">
+                        <time dateTime={reason.CreatedAt}>{formatDateTime(reason.CreatedAt)}</time>
+                      </ReasonValue>
+                    </Box>
+                    <Box>
                       <ReasonLabel variant="caption">Failure Results</ReasonLabel>
                       <ResultsContainer>
                         {formatResults(reason.results).map((item, index) => (

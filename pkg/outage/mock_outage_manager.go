@@ -24,6 +24,7 @@ type MockOutageManager struct {
 	// Mock functions
 	CreateOutageFn                          func(*types.Outage, []types.Reason, string) error
 	UpdateOutageFn                          func(*types.Outage, string) error
+	AppendOutageEvidenceFn                  func(uint, []types.Reason, []types.OutageLink, string) error
 	DeleteOutageFn                          func(*types.Outage, string) error
 	GetOutageByIDFn                         func(string, string, uint) (*types.Outage, error)
 	GetActiveOutagesCreatedByFn             func(string, string, string) ([]types.Outage, error)
@@ -125,7 +126,13 @@ func (m *MockOutageManager) GetActiveOutagesDiscoveredFrom(componentSlug, subCom
 	return []types.Outage{}, nil
 }
 
-func (m *MockOutageManager) AppendReasons(outageID uint, reasons []types.Reason) error {
+func (m *MockOutageManager) AppendOutageEvidence(outageID uint, reasons []types.Reason, links []types.OutageLink, user string) error {
+	if m.AppendOutageEvidenceFn != nil {
+		return m.AppendOutageEvidenceFn(outageID, reasons, links, user)
+	}
+	for _, link := range links {
+		m.AddedLinks = append(m.AddedLinks, &link)
+	}
 	return nil
 }
 

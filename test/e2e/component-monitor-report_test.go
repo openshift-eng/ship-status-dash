@@ -3,6 +3,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -142,7 +143,8 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			deleteOutage(t, client, "Prow", "Hook", foundOutage.ID)
 		})
 
-		t.Run("POST report does not create duplicate outage for same Reason.Type", func(t *testing.T) {
+		t.Run("sequential POST reports append the same new reason only once", func(t *testing.T) {
+			initialReason := types.Reason{Type: types.CheckTypePrometheus, Check: `up{job="hook"} == 0`, Results: "No healthy instances found"}
 			reportPayload := types.ComponentMonitorReportRequest{
 				ComponentMonitor: "app-ci-component-monitor",
 				Statuses: []types.ComponentMonitorReportComponentStatus{
@@ -150,13 +152,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 						ComponentSlug:    utils.Slugify("Prow"),
 						SubComponentSlug: utils.Slugify("Hook"),
 						Status:           types.StatusDown,
-						Reasons: []types.Reason{
-							{
-								Type:    "prometheus",
-								Check:   "up{job=\"hook\"} == 0",
-								Results: "No healthy instances found",
-							},
-						},
+						Reasons:          []types.Reason{initialReason, initialReason},
 					},
 				},
 			}
@@ -180,12 +176,23 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 				}
 			}
 			require.NotNil(t, firstOutage, "First outage should be created")
+			t.Cleanup(func() { deleteOutage(t, client, "Prow", "Hook", firstOutage.ID) })
+			require.Len(t, firstOutage.Reasons, 1)
+			originalReason := firstOutage.Reasons[0]
+			require.False(t, originalReason.CreatedAt.IsZero())
 
-			// Second report with same Reason.Type
-			resp2, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
-			require.NoError(t, err)
-			resp2.Body.Close()
-			assert.Equal(t, http.StatusOK, resp2.StatusCode)
+			newReason := types.Reason{Type: types.CheckTypePrometheus, Check: "hook_queue_depth > 100", Results: "Queue is backed up"}
+			newReason.Links = []types.ReportedLink{{URL: "https://example.com/hook-incident"}}
+			changed := types.Reason{Type: originalReason.Type, Check: originalReason.Check, Results: "Still unhealthy"}
+			for _, reasons := range [][]types.Reason{{newReason, newReason}, {changed, newReason}} {
+				reportPayload.Statuses[0].Reasons = reasons
+				payloadBytes, err := json.Marshal(reportPayload)
+				require.NoError(t, err)
+				response, err := client.PostWithBearerToken("/api/component-monitor/report", payloadBytes, componentMonitorSAToken)
+				require.NoError(t, err)
+				response.Body.Close()
+				require.Equal(t, http.StatusOK, response.StatusCode)
+			}
 
 			// Verify no duplicate was created
 			outages2 := getOutages(t, client, "Prow", "Hook")
@@ -197,11 +204,28 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			}
 			assert.Equal(t, 1, count, "Should only have one active outage created by the same component-monitor")
 
-			// Cleanup
-			deleteOutage(t, client, "Prow", "Hook", firstOutage.ID)
+			updated := getOutage(t, client, "Prow", "Hook", firstOutage.ID)
+			assert.False(t, updated.EndTime.Valid)
+			require.Len(t, updated.Reasons, 2)
+			assert.Equal(t, originalReason, updated.Reasons[0])
+			assert.Equal(t, newReason.Check, updated.Reasons[1].Check)
+			assert.True(t, updated.Reasons[1].CreatedAt.After(originalReason.CreatedAt))
+			require.Len(t, updated.Links, 1)
+			assert.Equal(t, newReason.Links[0].URL, updated.Links[0].URL)
+
+			auditLogsURL := fmt.Sprintf("/api/components/prow/hook/outages/%d/audit-logs", updated.ID)
+			response, err := client.Get(auditLogsURL, false)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			var logs []types.OutageAuditLog
+			require.NoError(t, json.NewDecoder(response.Body).Decode(&logs))
+			require.Len(t, logs, 2, "repeated reports should create only one append audit entry")
+			assert.Equal(t, string(types.Update), logs[0].Operation)
+			assert.Equal(t, string(types.Create), logs[1].Operation)
 		})
 
-		t.Run("POST report with Healthy status auto-resolves outage when auto_resolve is true", func(t *testing.T) {
+		t.Run("Healthy report auto-resolves outage and a recurring failure reopens it", func(t *testing.T) {
 			// Create an outage first
 			downReport := types.ComponentMonitorReportRequest{
 				ComponentMonitor: "app-ci-component-monitor",
@@ -239,6 +263,7 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 				}
 			}
 			require.NotNil(t, outage, "Outage should be created")
+			t.Cleanup(func() { deleteOutage(t, client, "Prow", "Hook", outage.ID) })
 			assert.False(t, outage.EndTime.Valid, "Outage should be active")
 
 			// Now report healthy status
@@ -285,6 +310,14 @@ func testComponentMonitorReport(client *TestHTTPClient) func(*testing.T) {
 			status := getStatus(t, client, "Prow", "Hook")
 			assert.NotNil(t, status.LastPingTime, "last_ping_time should be set after component monitor report")
 			assert.WithinDuration(t, reportSentTime, *status.LastPingTime, 5*time.Second, "last_ping_time should be within 5 seconds of when report was sent")
+
+			recurrence, err := client.PostWithBearerToken("/api/component-monitor/report", downBytes, componentMonitorSAToken)
+			require.NoError(t, err)
+			recurrence.Body.Close()
+			require.Equal(t, http.StatusOK, recurrence.StatusCode)
+			reopened := getOutage(t, client, "Prow", "Hook", outage.ID)
+			assert.False(t, reopened.EndTime.Valid, "the next unhealthy report should reopen the same outage")
+			assert.Equal(t, outage.Reasons, reopened.Reasons, "reopening should preserve the original reason history")
 		})
 
 		t.Run("POST report with Healthy status does not resolve when auto_resolve is false", func(t *testing.T) {

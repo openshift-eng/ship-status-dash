@@ -970,7 +970,6 @@ func testSubComponentStatus(client *TestHTTPClient) func(*testing.T) {
 						ComponentSlug:    utils.Slugify("Prow"),
 						SubComponentSlug: utils.Slugify("Hook"),
 						Status:           types.StatusHealthy,
-						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus}},
 					},
 				},
 			}
@@ -999,7 +998,6 @@ func testSubComponentStatus(client *TestHTTPClient) func(*testing.T) {
 						ComponentSlug:    utils.Slugify("Prow"),
 						SubComponentSlug: utils.Slugify("Hook"),
 						Status:           types.StatusHealthy,
-						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus}},
 					},
 				},
 			}
@@ -1581,7 +1579,6 @@ func testAbsentReport(client *TestHTTPClient) func(*testing.T) {
 						ComponentSlug:    utils.Slugify("Downstream CI"),
 						SubComponentSlug: utils.Slugify("Retester"),
 						Status:           types.StatusHealthy,
-						Reasons:          []types.Reason{{Type: types.CheckTypePrometheus}},
 					},
 				},
 			}
@@ -1807,7 +1804,6 @@ func sendAllClearPing(t *testing.T, client *TestHTTPClient, componentName, subCo
 				ComponentSlug:    utils.Slugify(componentName),
 				SubComponentSlug: utils.Slugify(subComponentName),
 				Status:           types.StatusHealthy,
-				Reasons:          []types.Reason{{Type: types.CheckTypePrometheus}},
 			},
 		},
 	})

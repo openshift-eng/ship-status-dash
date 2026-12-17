@@ -10,6 +10,12 @@ Feature: Outage Details
     And the outage should show as unconfirmed
     And the outage end time should show "Not set"
 
+  Scenario: Monitor reason history shows first-reported times in order
+    Given I navigate to outage 1 for "prow/deck" as a guest
+    Then I should see the "Automated Monitoring Failures" section
+    And monitoring checks should show "Deck HTTP health" and "Deck replica availability" in order
+    And their first-reported times should be "2026-08-10T12:30:00Z" and "2026-08-10T12:35:00Z"
+
   Scenario: Admin can view and add triage notes
     Given I am logged in as an admin for "Sippy"
     And I navigate to outage 2 for "sippy/sippy-ui" as an admin

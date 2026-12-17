@@ -97,6 +97,29 @@ Then('I should see the {string} section', async ({ page }, sectionTitle: string)
 })
 
 Then(
+  'monitoring checks should show {string} and {string} in order',
+  async ({ page }, first: string, second: string) => {
+    const checks = page.getByText('Health Check', { exact: true }).locator('..').locator('p')
+    await expect(checks).toHaveText([first, second])
+  },
+)
+
+Then(
+  'their first-reported times should be {string} and {string}',
+  async ({ page }, first: string, second: string) => {
+    const times = page.getByText('First Reported', { exact: true }).locator('..').locator('time')
+    await expect(times).toHaveCount(2)
+    for (const [index, timestamp] of [first, second].entries()) {
+      const time = times.nth(index)
+      const displayed = await page.evaluate((value) => new Date(value).toLocaleString(), timestamp)
+      await expect(time).toBeVisible()
+      await expect(time).toHaveAttribute('datetime', timestamp)
+      await expect(time).toContainText(displayed)
+    }
+  },
+)
+
+Then(
   'I should see a relationship link {string} pointing to {string}',
   async ({ page }, label: string, href: string) => {
     const labelEl = page.getByText(label, { exact: true }).first()
