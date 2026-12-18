@@ -21,6 +21,8 @@ const (
 )
 
 const (
+	databaseMetricsNamespace string = "ship_status_dashboard"
+
 	outcomeSuccess  string = "success"
 	outcomeNotFound string = "not_found"
 	outcomeError    string = "error"
@@ -31,7 +33,7 @@ type databaseMetricsKey struct{}
 // WithDatabaseMetrics registers repository operation metrics and returns a DB handle carrying the observer.
 func WithDatabaseMetrics(db *gorm.DB, registry *prometheus.Registry) *gorm.DB {
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name: "ship_dashboard_db_operation_duration_seconds", Help: "Repository operation duration including connection acquisition and preloads.",
+		Namespace: databaseMetricsNamespace, Subsystem: "db", Name: "operation_duration_seconds", Help: "Repository operation duration including connection acquisition and preloads.",
 		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 	}, []string{"operation", "outcome"})
 	registry.MustRegister(duration)
@@ -74,7 +76,7 @@ func RegisterPool(registry *prometheus.Registry, db *sql.DB) {
 	registry.MustRegister(prometheus.CollectorFunc(func(ch chan<- prometheus.Metric) {
 		snapshot := db.Stats()
 		for _, stat := range stats {
-			desc := prometheus.NewDesc("ship_dashboard_db_pool_"+stat.name, stat.help, nil, nil)
+			desc := prometheus.NewDesc(prometheus.BuildFQName(databaseMetricsNamespace, "db_pool", stat.name), stat.help, nil, nil)
 			ch <- prometheus.MustNewConstMetric(desc, stat.valueType, stat.value(snapshot))
 		}
 	}))

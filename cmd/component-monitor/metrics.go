@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	monitorMetricsNamespace string = "ship_status_component_monitor"
+
 	outcomeHealthy        string = "healthy"
 	outcomeUnhealthy      string = "unhealthy"
 	outcomeExecutionError string = "execution_error"
@@ -44,17 +46,17 @@ type monitorMetrics struct {
 
 func newMonitorMetrics(registry *prometheus.Registry) *monitorMetrics {
 	metrics := &monitorMetrics{
-		cycles: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_cycles_total", Help: "Completed orchestrator cycles by outcome."}, []string{"outcome"}),
-		cycleDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_cycle_duration_seconds", Help: "Orchestration and delivery time per cycle.",
+		cycles: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: monitorMetricsNamespace, Name: "cycles_total", Help: "Completed orchestrator cycles by outcome."}, []string{"outcome"}),
+		cycleDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: monitorMetricsNamespace, Name: "cycle_duration_seconds", Help: "Orchestration and delivery time per cycle.",
 			Buckets: monitorDurationBuckets}, []string{"outcome"}),
-		lastCompletion:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_monitor_last_cycle_completed_timestamp_seconds", Help: "Unix timestamp of the last completed cycle, or zero before the first cycle."}),
-		cycleCadence:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_monitor_cycle_interval_seconds", Help: "Configured interval in seconds between orchestrator cycles."}),
-		collectionTimeouts: prometheus.NewCounter(prometheus.CounterOpts{Name: "ship_monitor_collection_timeouts_total", Help: "Cycles whose probe collection deadline expired, independently of delivery."}),
-		probes:             prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_probes_total", Help: "Probe executions by type and observed outcome."}, []string{"probe_type", "outcome"}),
-		probeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_probe_duration_seconds", Help: "Time until a probe result or collection deadline.",
+		lastCompletion:     prometheus.NewGauge(prometheus.GaugeOpts{Namespace: monitorMetricsNamespace, Name: "last_cycle_completed_timestamp_seconds", Help: "Unix timestamp of the last completed cycle, or zero before the first cycle."}),
+		cycleCadence:       prometheus.NewGauge(prometheus.GaugeOpts{Namespace: monitorMetricsNamespace, Name: "cycle_interval_seconds", Help: "Configured interval in seconds between orchestrator cycles."}),
+		collectionTimeouts: prometheus.NewCounter(prometheus.CounterOpts{Namespace: monitorMetricsNamespace, Name: "collection_timeouts_total", Help: "Cycles whose probe collection deadline expired, independently of delivery."}),
+		probes:             prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: monitorMetricsNamespace, Name: "probes_total", Help: "Probe executions by type and observed outcome."}, []string{"probe_type", "outcome"}),
+		probeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: monitorMetricsNamespace, Name: "probe_duration_seconds", Help: "Time until a probe result or collection deadline.",
 			Buckets: monitorDurationBuckets}, []string{"probe_type", "outcome"}),
-		posts: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_monitor_report_posts_total", Help: "Report POST attempts by delivery outcome."}, []string{"outcome"}),
-		postDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_monitor_report_post_duration_seconds", Help: "Elapsed time for attempted report POSTs.",
+		posts: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: monitorMetricsNamespace, Name: "report_posts_total", Help: "Report POST attempts by delivery outcome."}, []string{"outcome"}),
+		postDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: monitorMetricsNamespace, Name: "report_post_duration_seconds", Help: "Elapsed time for attempted report POSTs.",
 			Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30}}, []string{"outcome"}),
 	}
 	registry.MustRegister(metrics.cycles, metrics.cycleDuration, metrics.lastCompletion, metrics.cycleCadence,

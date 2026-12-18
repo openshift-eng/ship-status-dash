@@ -26,9 +26,9 @@ import (
 )
 
 const (
-	lastPersistedMetric    string = "ship_dashboard_report_last_persisted_timestamp_seconds"
-	cacheAvailableMetric   string = "ship_dashboard_report_cache_available"
-	expectedIntervalMetric string = "ship_dashboard_report_expected_interval_seconds"
+	lastPersistedMetric    string = "ship_status_dashboard_report_last_persisted_timestamp_seconds"
+	cacheAvailableMetric   string = "ship_status_dashboard_report_cache_available"
+	expectedIntervalMetric string = "ship_status_dashboard_report_expected_interval_seconds"
 )
 
 func TestDashboardAPIMetrics(t *testing.T) {
@@ -68,7 +68,7 @@ func TestDashboardAPIMetrics(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	require.NotContains(t, recorder.Body.String(), "ship_dashboard_http_requests_total")
+	require.NotContains(t, recorder.Body.String(), "ship_status_dashboard_http_requests_total")
 
 	t.Run("non-API requests emit no HTTP metrics", func(t *testing.T) {
 		registry := prometheus.NewRegistry()
@@ -79,7 +79,7 @@ func TestDashboardAPIMetrics(t *testing.T) {
 		families, err := registry.Gather()
 		require.NoError(t, err)
 		require.Len(t, families, 1)
-		require.Equal(t, "ship_dashboard_report_entries_total", families[0].GetName())
+		require.Equal(t, "ship_status_dashboard_report_entries_total", families[0].GetName())
 	})
 }
 

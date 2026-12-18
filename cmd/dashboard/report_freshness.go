@@ -35,9 +35,9 @@ func newReportFreshness(config func() *types.DashboardConfig, load func(context.
 	labels := []string{"component", "sub_component"}
 	return &reportFreshness{
 		config: config, load: load,
-		last:    prometheus.NewDesc("ship_dashboard_report_last_persisted_timestamp_seconds", "Unix timestamp of the last fully persisted report, or zero if never persisted.", labels, nil),
-		cadence: prometheus.NewDesc("ship_dashboard_report_expected_interval_seconds", "Configured report cadence in seconds.", labels, nil),
-		ready:   prometheus.NewDesc("ship_dashboard_report_cache_available", "Whether this replica has a usable report cache snapshot (1 or 0).", nil, nil),
+		last:    prometheus.NewDesc(prometheus.BuildFQName(dashboardMetricsNamespace, "report", "last_persisted_timestamp_seconds"), "Unix timestamp of the last fully persisted report, or zero if never persisted.", labels, nil),
+		cadence: prometheus.NewDesc(prometheus.BuildFQName(dashboardMetricsNamespace, "report", "expected_interval_seconds"), "Configured report cadence in seconds.", labels, nil),
+		ready:   prometheus.NewDesc(prometheus.BuildFQName(dashboardMetricsNamespace, "report", "cache_available"), "Whether this replica has a usable report cache snapshot (1 or 0).", nil, nil),
 	}
 }
 

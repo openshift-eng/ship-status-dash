@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	dashboardMetricsNamespace string = "ship_status_dashboard"
+
 	reportPersisted  string = "persisted"
 	reportSkipped    string = "skipped"
 	reportFailed     string = "failed"
@@ -29,10 +31,10 @@ type dashboardMetrics struct {
 func newDashboardMetrics(registry *prometheus.Registry) *dashboardMetrics {
 	labels := []string{"route", "method", "status_class"}
 	metrics := &dashboardMetrics{
-		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_dashboard_http_requests_total", Help: "API requests by route template, method and HTTP status class."}, labels),
-		requestTime: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "ship_dashboard_http_request_duration_seconds", Help: "API request duration.",
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: dashboardMetricsNamespace, Name: "http_requests_total", Help: "API requests by route template, method and HTTP status class."}, labels),
+		requestTime: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: dashboardMetricsNamespace, Name: "http_request_duration_seconds", Help: "API request duration.",
 			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}}, labels),
-		reportEntries: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ship_dashboard_report_entries_total", Help: "Validated report entries by persistence outcome."}, []string{"outcome"}),
+		reportEntries: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: dashboardMetricsNamespace, Name: "report_entries_total", Help: "Validated report entries by persistence outcome."}, []string{"outcome"}),
 	}
 	registry.MustRegister(metrics.requests, metrics.requestTime, metrics.reportEntries)
 	for _, outcome := range []string{reportPersisted, reportSkipped, reportFailed} {

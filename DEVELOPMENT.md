@@ -27,8 +27,10 @@ The devcontainer publishes 3030, 8180, 8443, and 9090 on the host loopback. Logi
 | PostgreSQL | 5433 (host) | Started automatically by `init-services.sh` |
 | Dashboard API | 8180 (host) | `/ship-status-dev-serve` or the `dashboard_serve` MCP tool |
 | Mock OAuth Proxy | 8443 (host) | Started with the dashboard |
+| Dashboard metrics | 9180 (devcontainer loopback) | Started with the dashboard |
 | Vite dev server | 3030 (host) | `/ship-status-dev-frontend` or the `frontend_serve` MCP tool |
 | Prometheus | 9090 (host) | `/ship-status-dev-app` when testing component-monitor |
+| Component-monitor metrics | 9182 (devcontainer loopback) | Started with the component-monitor |
 
 Default database URL inside the container: `postgres://postgres:password@ship-status-postgres:5432/ship_status?sslmode=disable` (`SHIP_STATUS_DSN`).
 
@@ -70,6 +72,7 @@ Start the dashboard server and mock oauth-proxy using the local development scri
 
 This script:
 - Starts the dashboard server on port 8180 (public route, no auth)
+- Starts a separate loopback-only metrics listener on `127.0.0.1:9180`
 - Starts the mock oauth-proxy on port 8443 (protected route, requires basic auth)
 - Sets up a user with credentials: `developer:password`
 - Generates a temporary HMAC secret for request signing
@@ -100,8 +103,8 @@ Start the component-monitor using the local development script:
 
 This script:
 - Starts a mock-monitored-component on port 8081
-- Starts Prometheus in a podman container on port 9090
-- Starts the component-monitor with the local configuration
+- Starts Prometheus on port 9090 and scrapes the mock component and both services. The Podman container uses host networking to reach loopback targets. Use `--native-prometheus` to run an installed Prometheus instead.
+- Starts the component-monitor with the local configuration and a separate loopback-only metrics listener on `127.0.0.1:9182`
 
 **Note**: The component-monitor expects the dashboard to be running on `http://localhost:8180`. Make sure to start the dashboard first.
 

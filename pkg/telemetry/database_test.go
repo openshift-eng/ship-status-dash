@@ -35,13 +35,13 @@ func TestRegisterPoolWithConstrainedPool(t *testing.T) {
 		metric := family.GetMetric()[0]
 		values[family.GetName()] = metric.GetGauge().GetValue() + metric.GetCounter().GetValue()
 	}
-	require.Equal(t, 1.0, values["ship_dashboard_db_pool_wait_total"])
-	require.Positive(t, values["ship_dashboard_db_pool_wait_seconds_total"])
-	require.Equal(t, 1.0, values["ship_dashboard_db_pool_open_connections"])
-	require.Equal(t, 1.0, values["ship_dashboard_db_pool_in_use_connections"])
-	require.Equal(t, 1.0, values["ship_dashboard_db_pool_max_open_connections"])
-	require.Contains(t, values, "ship_dashboard_db_pool_idle_connections")
-	require.Zero(t, values["ship_dashboard_db_pool_idle_connections"])
+	require.Equal(t, 1.0, values["ship_status_dashboard_db_pool_wait_total"])
+	require.Positive(t, values["ship_status_dashboard_db_pool_wait_seconds_total"])
+	require.Equal(t, 1.0, values["ship_status_dashboard_db_pool_open_connections"])
+	require.Equal(t, 1.0, values["ship_status_dashboard_db_pool_in_use_connections"])
+	require.Equal(t, 1.0, values["ship_status_dashboard_db_pool_max_open_connections"])
+	require.Contains(t, values, "ship_status_dashboard_db_pool_idle_connections")
+	require.Zero(t, values["ship_status_dashboard_db_pool_idle_connections"])
 }
 
 func TestObserveDBOperationOutcomes(t *testing.T) {
@@ -76,7 +76,7 @@ func TestObserveDBOperationOutcomes(t *testing.T) {
 			families, err := registry.Gather()
 			require.NoError(t, err)
 			require.Len(t, families, 1)
-			require.Equal(t, "ship_dashboard_db_operation_duration_seconds", families[0].GetName())
+			require.Equal(t, "ship_status_dashboard_db_operation_duration_seconds", families[0].GetName())
 			require.Len(t, families[0].GetMetric(), 1)
 			metric := families[0].GetMetric()[0]
 			labels := map[string]string{}

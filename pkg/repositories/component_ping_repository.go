@@ -57,6 +57,8 @@ func (r *gormComponentPingRepository) UpsertComponentReportPing(componentSlug, s
 	return nil
 }
 
+// MarkReportPersisted advances the durable timestamp without changing the last receipt time.
+// The ping must already exist and not be soft-deleted.
 func (r *gormComponentPingRepository) MarkReportPersisted(componentSlug, subComponentSlug string, timestamp time.Time) (err error) {
 	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.ReportMarkWrite, &err)()
 	result := r.db.Model(&types.ComponentReportPing{}).
@@ -68,6 +70,7 @@ func (r *gormComponentPingRepository) MarkReportPersisted(componentSlug, subComp
 	return result.Error
 }
 
+// ListPersistedReportPings returns the component keys and durable timestamps of live pings with a persisted report.
 func (r *gormComponentPingRepository) ListPersistedReportPings(ctx context.Context) (pings []types.ComponentReportPing, err error) {
 	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.ReportCacheRead, &err)()
 	err = r.db.WithContext(ctx).Select("component_name", "sub_component_name", "persisted_at").

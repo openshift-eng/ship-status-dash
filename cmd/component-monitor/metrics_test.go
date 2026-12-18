@@ -76,7 +76,7 @@ func TestStartOrchestratorWithConfig_CycleIntervalMetric(t *testing.T) {
 			families, err := registry.Gather()
 			require.NoError(t, err)
 			index := slices.IndexFunc(families, func(family *dto.MetricFamily) bool {
-				return family.GetName() == "ship_monitor_cycle_interval_seconds"
+				return family.GetName() == "ship_status_component_monitor_cycle_interval_seconds"
 			})
 			require.NotEqual(t, -1, index, "missing cycle interval metric")
 			samples := families[index].GetMetric()
