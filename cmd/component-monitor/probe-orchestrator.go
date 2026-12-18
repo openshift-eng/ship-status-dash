@@ -132,7 +132,7 @@ func (o *ProbeOrchestrator) Run(ctx context.Context) {
 
 func (o *ProbeOrchestrator) runOnce(ctx context.Context) {
 	cycleStart := time.Now()
-	cycleOutcome := "no_due_probes"
+	cycleOutcome := cycleNoDueProbes
 	if o.metrics != nil {
 		defer func() {
 			o.metrics.cycles.WithLabelValues(cycleOutcome).Inc()
@@ -148,26 +148,26 @@ func (o *ProbeOrchestrator) runOnce(ctx context.Context) {
 
 	results := o.runProbes(ctx, due, cycleStart)
 	if ctx.Err() != nil {
-		cycleOutcome = outcomeCanceled
+		cycleOutcome = cycleCanceled
 		return
 	}
 
 	if o.isMassFailure(results) {
-		cycleOutcome = "suppressed"
+		cycleOutcome = cycleSuppressed
 		return
 	}
 
 	mergedResults := mergeStatuses(results)
 	if len(mergedResults) == 0 {
-		cycleOutcome = "no_statuses"
+		cycleOutcome = cycleNoStatuses
 		o.log.Info("No statuses to report this cycle")
 		return
 	}
 	if err := o.reportClient.SendReport(mergedResults); err != nil {
-		cycleOutcome = "delivery_failed"
+		cycleOutcome = cycleDeliveryFailed
 		o.log.Errorf("Error sending report: %v", err)
 	} else {
-		cycleOutcome = "delivered"
+		cycleOutcome = cycleDelivered
 		o.log.Infof("Report sent successfully")
 	}
 }

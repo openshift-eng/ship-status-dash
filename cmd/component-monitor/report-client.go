@@ -65,7 +65,7 @@ func (c *ReportClient) SendReport(results []types.ComponentMonitorReportComponen
 	httpReq.Header.Set("Authorization", "Bearer "+c.authToken)
 
 	start := time.Now()
-	outcome := "transport_error"
+	outcome := postTransportError
 	if c.metrics != nil {
 		defer func() {
 			c.metrics.posts.WithLabelValues(outcome).Inc()
@@ -79,7 +79,7 @@ func (c *ReportClient) SendReport(results []types.ComponentMonitorReportComponen
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		outcome = "http_rejected"
+		outcome = postHTTPRejected
 		bodyBytes, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return fmt.Errorf("unexpected status code: %d, failed to read response body: %w", resp.StatusCode, err)
@@ -87,7 +87,7 @@ func (c *ReportClient) SendReport(results []types.ComponentMonitorReportComponen
 		return fmt.Errorf("unexpected status code: %d, response: %s", resp.StatusCode, string(bodyBytes))
 	}
 
-	outcome = "accepted"
+	outcome = postAccepted
 	return nil
 }
 

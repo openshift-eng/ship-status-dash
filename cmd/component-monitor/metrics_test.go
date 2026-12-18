@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -76,6 +77,7 @@ func TestMonitorCycleMetrics(t *testing.T) {
 	healthy := probeWithStatus(types.StatusHealthy, nil)
 	unhealthy := probeWithStatus(types.StatusDown, nil)
 	failed := probeWithStatus("", errors.New("probe failed"))
+	blocked := metricsProber(func(ctx context.Context, _ chan<- ProbeResult) { <-ctx.Done() })
 	for _, tc := range []struct {
 		name, cycle, delivery string
 		probeOutcomes         map[string]float64
@@ -83,16 +85,18 @@ func TestMonitorCycleMetrics(t *testing.T) {
 		status                int
 		transportError        bool
 		collectionTimeout     bool
+		cancelCycle           bool
 	}{
-		{name: "no probes due", cycle: "no_due_probes"},
-		{name: "nothing to report after errors", cycle: "no_statuses", probes: []Prober{failed}, probeOutcomes: map[string]float64{"execution_error": 1}},
-		{name: "mass failure suppressed", cycle: "suppressed", probes: []Prober{unhealthy, unhealthy, unhealthy}, probeOutcomes: map[string]float64{"unhealthy": 3}},
-		{name: "partial delivery after collection timeout", cycle: "delivered", delivery: "accepted", status: http.StatusOK,
-			probes:        []Prober{healthy, metricsProber(func(ctx context.Context, _ chan<- ProbeResult) { <-ctx.Done() })},
-			probeOutcomes: map[string]float64{"healthy": 1, outcomeTimeout: 1}, collectionTimeout: true},
-		{name: "unhealthy result delivered", cycle: "delivered", delivery: "accepted", status: http.StatusOK, probes: []Prober{unhealthy}, probeOutcomes: map[string]float64{"unhealthy": 1}},
-		{name: "transport failure", cycle: "delivery_failed", delivery: "transport_error", transportError: true, probes: []Prober{healthy}, probeOutcomes: map[string]float64{"healthy": 1}},
-		{name: "HTTP rejection", cycle: "delivery_failed", delivery: "http_rejected", status: http.StatusServiceUnavailable, probes: []Prober{healthy}, probeOutcomes: map[string]float64{"healthy": 1}},
+		{name: "no probes due", cycle: cycleNoDueProbes},
+		{name: "nothing to report after errors", cycle: cycleNoStatuses, probes: []Prober{failed}, probeOutcomes: map[string]float64{outcomeExecutionError: 1}},
+		{name: "mass failure suppressed", cycle: cycleSuppressed, probes: []Prober{unhealthy, unhealthy, unhealthy}, probeOutcomes: map[string]float64{outcomeUnhealthy: 3}},
+		{name: "partial delivery after collection timeout", cycle: cycleDelivered, delivery: postAccepted, status: http.StatusOK,
+			probes: []Prober{healthy, blocked}, probeOutcomes: map[string]float64{outcomeHealthy: 1, outcomeTimeout: 1}, collectionTimeout: true},
+		{name: "canceled cycle does not deliver partial results", cycle: cycleCanceled, cancelCycle: true,
+			probes: []Prober{healthy, blocked}, probeOutcomes: map[string]float64{outcomeHealthy: 1, outcomeCanceled: 1}},
+		{name: "unhealthy result delivered", cycle: cycleDelivered, delivery: postAccepted, status: http.StatusOK, probes: []Prober{unhealthy}, probeOutcomes: map[string]float64{outcomeUnhealthy: 1}},
+		{name: "transport failure", cycle: cycleDeliveryFailed, delivery: postTransportError, transportError: true, probes: []Prober{healthy}, probeOutcomes: map[string]float64{outcomeHealthy: 1}},
+		{name: "HTTP rejection", cycle: cycleDeliveryFailed, delivery: postHTTPRejected, status: http.StatusServiceUnavailable, probes: []Prober{healthy}, probeOutcomes: map[string]float64{outcomeHealthy: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			metrics := newMonitorMetrics(prometheus.NewRegistry())
@@ -112,7 +116,18 @@ func TestMonitorCycleMetrics(t *testing.T) {
 				schedule[index].probeType = ProbeTypeHTTP
 			}
 			orchestrator := NewProbeOrchestrator(schedule, frequency, client, logrus.New(), metrics)
-			orchestrator.runOnce(context.Background())
+			if tc.cancelCycle {
+				synctest.Test(t, func(test *testing.T) {
+					ctx, cancel := context.WithCancel(test.Context())
+					defer cancel()
+					go orchestrator.runOnce(ctx)
+					synctest.Wait()
+					cancel()
+					synctest.Wait()
+				})
+			} else {
+				orchestrator.runOnce(t.Context())
+			}
 			metric := &dto.Metric{}
 			require.NoError(t, metrics.cycles.WithLabelValues(tc.cycle).Write(metric))
 			require.Equal(t, 1.0, metric.GetCounter().GetValue())

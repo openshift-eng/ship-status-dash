@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -73,10 +74,12 @@ func TestReportPersistenceMetrics(t *testing.T) {
 	for _, tc := range []struct {
 		name, wantedOutcome                        string
 		failOutageWrite, failMarker, failPingWrite bool
+		failAbsenceLookup                          bool
 		wantStatus                                 int
 	}{
 		{name: "successful entry", wantedOutcome: reportPersisted, wantStatus: http.StatusOK},
 		{name: "failed outage write still returns HTTP success", wantedOutcome: reportFailed, failOutageWrite: true, wantStatus: http.StatusOK},
+		{name: "failed absence lookup still processes service health", wantedOutcome: reportFailed, failAbsenceLookup: true, wantStatus: http.StatusOK},
 		{name: "failed persistence marker still returns HTTP success", wantedOutcome: reportFailed, failMarker: true, wantStatus: http.StatusOK},
 		{name: "failed ping skips remaining entries", wantedOutcome: reportFailed, failPingWrite: true, wantStatus: http.StatusInternalServerError},
 	} {
@@ -85,6 +88,11 @@ func TestReportPersistenceMetrics(t *testing.T) {
 			manager := &outage.MockOutageManager{}
 			if tc.failOutageWrite {
 				manager.CreateOutageFn = func(*types.Outage, []types.Reason, string) error { return errors.New("write failed") }
+			}
+			if tc.failAbsenceLookup {
+				manager.GetActiveOutagesDiscoveredFromFn = func(_, _, _ string) ([]types.Outage, error) {
+					return nil, errors.New("absence lookup failed")
+				}
 			}
 			marked := 0
 			pings := &repositories.MockComponentPingRepository{MarkPersistedFn: func(_, _ string, _ time.Time) error {
@@ -111,6 +119,9 @@ func TestReportPersistenceMetrics(t *testing.T) {
 			require.NoError(t, metrics.reportEntries.WithLabelValues(tc.wantedOutcome).Write(metric))
 			require.Equal(t, 1.0, metric.GetCounter().GetValue())
 			require.Equal(t, tc.wantedOutcome == reportPersisted, marked == 1)
+			if tc.failAbsenceLookup {
+				require.Len(t, manager.CreatedOutages, 1)
+			}
 			if tc.failPingWrite {
 				require.NoError(t, metrics.reportEntries.WithLabelValues(reportSkipped).Write(metric))
 				require.Equal(t, 1.0, metric.GetCounter().GetValue())
@@ -156,9 +167,9 @@ func TestReportFreshnessUsesDurableSnapshots(t *testing.T) {
 		}
 		return values
 	}
-	const lastMetric = "ship_dashboard_report_last_persisted_timestamp_seconds"
-	const availability = "ship_dashboard_report_cache_available"
-	const cadence = "ship_dashboard_report_expected_interval_seconds"
+	const lastMetric string = "ship_dashboard_report_last_persisted_timestamp_seconds"
+	const availability string = "ship_dashboard_report_cache_available"
+	const cadence string = "ship_dashboard_report_expected_interval_seconds"
 	cache, registry := newCache()
 	require.NotContains(t, read(registry), lastMetric)
 	stamp := time.Now().Truncate(time.Second)
@@ -176,4 +187,73 @@ func TestReportFreshnessUsesDurableSnapshots(t *testing.T) {
 	loadErr = errors.New("database unavailable")
 	require.ErrorIs(t, cache.refresh(context.Background()), loadErr)
 	require.Equal(t, map[string]float64{availability: 0, cadence: 90}, read(registry))
+}
+
+func TestReportFreshnessBackgroundRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := repositories.TestConfig(true, false)
+		component := cfg.Components[0]
+		component.Subcomponents[0].Monitoring.Frequency = "1m"
+		initial := time.Now().Add(-time.Minute)
+		loads := 0
+		cache := newReportFreshness(func() *types.DashboardConfig { return cfg }, func(context.Context) ([]types.ComponentReportPing, error) {
+			loads++
+			if loads > 1 {
+				return nil, errors.New("database unavailable")
+			}
+			return []types.ComponentReportPing{{
+				ComponentName: component.Slug, SubComponentName: component.Subcomponents[0].Slug, PersistedAt: &initial,
+			}}, nil
+		})
+		registry := prometheus.NewRegistry()
+		registry.MustRegister(cache)
+		read := func() map[string]float64 {
+			t.Helper()
+			before := loads
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			require.Equal(t, before, loads, "gathering must not load report pings")
+			values := map[string]float64{}
+			for _, family := range families {
+				require.Len(t, family.Metric, 1)
+				values[family.GetName()] = family.Metric[0].GetGauge().GetValue()
+			}
+			return values
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cache.run(ctx, logrus.New())
+		}()
+		synctest.Wait()
+		require.Equal(t, 1, loads, "initial load must not wait for the first tick")
+		want := map[string]float64{
+			"ship_dashboard_report_cache_available":                  1,
+			"ship_dashboard_report_expected_interval_seconds":        60,
+			"ship_dashboard_report_last_persisted_timestamp_seconds": float64(initial.Unix()),
+		}
+		require.Equal(t, want, read())
+
+		time.Sleep(reportCacheInterval)
+		synctest.Wait()
+		require.Equal(t, 2, loads)
+		require.Equal(t, want, read(), "refresh errors must preserve the last successful snapshot")
+
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("refresh loop did not exit after cancellation")
+		}
+		time.Sleep(reportCacheMaxAge)
+		require.Equal(t, 2, loads, "cancellation must stop periodic loads")
+		require.Equal(t, map[string]float64{
+			"ship_dashboard_report_cache_available":           0,
+			"ship_dashboard_report_expected_interval_seconds": 60,
+		}, read(), "the last successful snapshot must still expire")
+	})
 }

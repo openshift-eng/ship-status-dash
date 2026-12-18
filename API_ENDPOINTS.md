@@ -176,3 +176,5 @@ Outage responses that include `reasons` list them oldest first. Each reason's `C
 ## Internal Metrics
 
 `GET /metrics` serves Prometheus on the dedicated listener configured by `--metrics-listen-address` in the dashboard and component monitor. This is not served by the API listener, public ingress, or OAuth ingress.
+
+If a dashboard report freshness refresh fails, scrapes keep using the last successful snapshot until it is more than 90 seconds old. Without a usable snapshot, the cache availability gauge is `0` and last-persisted timestamps are omitted.

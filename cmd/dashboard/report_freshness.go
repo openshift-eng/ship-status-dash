@@ -46,7 +46,6 @@ func (f *reportFreshness) refresh(ctx context.Context) error {
 	defer cancel()
 	rows, err := f.load(queryCtx)
 	if err != nil {
-		f.snapshot.Store(nil)
 		return err
 	}
 	pings := make(map[types.SubComponentRef]time.Time, len(rows))

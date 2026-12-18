@@ -12,6 +12,17 @@ const (
 	outcomeExecutionError string = "execution_error"
 	outcomeTimeout        string = "timeout"
 	outcomeCanceled       string = "canceled"
+
+	cycleNoDueProbes    string = "no_due_probes"
+	cycleCanceled       string = "canceled"
+	cycleSuppressed     string = "suppressed"
+	cycleNoStatuses     string = "no_statuses"
+	cycleDeliveryFailed string = "delivery_failed"
+	cycleDelivered      string = "delivered"
+
+	postTransportError string = "transport_error"
+	postHTTPRejected   string = "http_rejected"
+	postAccepted       string = "accepted"
 )
 
 type monitorMetrics struct {

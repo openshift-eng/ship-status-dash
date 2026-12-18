@@ -449,7 +449,9 @@ func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfi
 	orchestratorCtx, orchestratorCancel := context.WithCancel(parentCtx)
 	client := NewReportClient(dashboardURL, componentMonitorName, reportAuthToken, metrics)
 	orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, metrics)
-	metrics.cycleCadence.Set(frequency.Seconds())
+	if metrics != nil {
+		metrics.cycleCadence.Set(frequency.Seconds())
+	}
 	go orchestrator.Run(orchestratorCtx)
 
 	return orchestratorCancel, nil
@@ -537,10 +539,13 @@ func main() {
 	}
 	reportAuthToken := strings.TrimSpace(string(tokenBytes))
 
-	registry := prometheus.NewRegistry()
-	metrics := newMonitorMetrics(registry)
-	if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
-		log.WithError(err).Fatal("Failed to start private metrics listener")
+	var metrics *monitorMetrics
+	if opts.MetricsListenAddress != "" {
+		registry := prometheus.NewRegistry()
+		metrics = newMonitorMetrics(registry)
+		if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
+			log.WithError(err).Fatal("Failed to start private metrics listener")
+		}
 	}
 	orchestratorCancel, err := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics)
 	if err != nil {

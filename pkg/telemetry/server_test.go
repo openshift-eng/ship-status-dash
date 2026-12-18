@@ -43,18 +43,17 @@ func TestMetricsHandler(t *testing.T) {
 
 func TestServe(t *testing.T) {
 	for _, tc := range []struct {
-		name, address, wantError string
-		occupied, noRegistry     bool
-		noLogger                 bool
+		name, wantError      string
+		occupied, noRegistry bool
+		noLogger             bool
 	}{
-		{name: "disabled"},
+		{name: "disabled", noRegistry: true, noLogger: true},
 		{name: "occupied address", occupied: true},
 		{name: "missing registry", occupied: true, noRegistry: true, wantError: "metrics registry is required"},
 		{name: "missing logger", occupied: true, noLogger: true, wantError: "metrics logger is required"},
-		{name: "serves until canceled", address: "127.0.0.1:0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			address := tc.address
+			var address string
 			if tc.occupied {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
 				require.NoError(t, err)
@@ -62,7 +61,6 @@ func TestServe(t *testing.T) {
 				address = listener.Addr().String()
 			}
 			registry := prometheus.NewRegistry()
-			registry.MustRegister(prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_serve_test", Help: "Metrics server test gauge."}))
 			log := logrus.New()
 			if tc.noRegistry {
 				registry = nil
@@ -71,9 +69,7 @@ func TestServe(t *testing.T) {
 				log = nil
 			}
 
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			bound, err := startMetricsServer(ctx, address, registry, log)
+			err := Serve(t.Context(), address, registry, log)
 			switch {
 			case tc.wantError != "":
 				require.ErrorContains(t, err, tc.wantError)
@@ -82,29 +78,34 @@ func TestServe(t *testing.T) {
 			default:
 				require.NoError(t, err)
 			}
-			if address == "" || tc.occupied {
-				require.Nil(t, bound)
-				return
-			}
-			require.NotNil(t, bound)
-			client := &http.Client{Timeout: time.Second}
-			t.Cleanup(client.CloseIdleConnections)
-			response, err := client.Get("http://" + bound.String() + "/metrics")
-			require.NoError(t, err)
-			defer func() { require.NoError(t, response.Body.Close()) }()
-			require.Equal(t, http.StatusOK, response.StatusCode)
-			body, err := io.ReadAll(response.Body)
-			require.NoError(t, err)
-			require.Contains(t, string(body), "ship_serve_test 0")
-
-			cancel()
-			require.EventuallyWithT(t, func(collect *assert.CollectT) {
-				connection, err := net.DialTimeout("tcp", bound.String(), 50*time.Millisecond)
-				if err == nil {
-					require.NoError(collect, connection.Close())
-				}
-				require.ErrorIs(collect, err, syscall.ECONNREFUSED)
-			}, time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+func TestMetricsServerStopsOnCancellation(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_serve_test", Help: "Metrics server test gauge."}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bound, err := startMetricsServer(ctx, "127.0.0.1:0", registry, logrus.New())
+	require.NoError(t, err)
+	require.NotNil(t, bound)
+	client := &http.Client{Timeout: time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	response, err := client.Get("http://" + bound.String() + "/metrics")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, response.Body.Close()) }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "ship_serve_test 0")
+
+	cancel()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		connection, err := net.DialTimeout("tcp", bound.String(), 50*time.Millisecond)
+		if err == nil {
+			require.NoError(collect, connection.Close())
+		}
+		require.ErrorIs(collect, err, syscall.ECONNREFUSED)
+	}, time.Second, 10*time.Millisecond)
 }
