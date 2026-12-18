@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestPoolMetricsWithConstrainedPool(t *testing.T) {
+func TestRegisterPoolWithConstrainedPool(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	pool, err := db.DB()
@@ -44,12 +44,20 @@ func TestPoolMetricsWithConstrainedPool(t *testing.T) {
 	require.Zero(t, values["ship_dashboard_db_pool_idle_connections"])
 }
 
-func TestDatabaseOperationOutcomes(t *testing.T) {
+func TestObserveDBOperationOutcomes(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	pool, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	t.Run("nil result does not record metrics", func(t *testing.T) {
+		registry := prometheus.NewRegistry()
+		instrumented := WithDatabaseMetrics(db, registry)
+		ObserveDB(instrumented.Statement.Context, OutageRead, nil)()
+		families, err := registry.Gather()
+		require.NoError(t, err)
+		require.Empty(t, families)
+	})
 	for _, tc := range []struct {
 		outcome string
 		err     error

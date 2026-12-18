@@ -52,11 +52,11 @@ func (m *MockOutageRepository) GetOutageAuditLogs(outageID uint) ([]types.Outage
 
 // MockComponentPingRepository is a mock implementation of ComponentPingRepository for testing.
 type MockComponentPingRepository struct {
-	UpsertError      error
-	MarkPersistedFn  func(string, string, time.Time) error
-	UpsertFn         func(string, string, time.Time)
-	LastPingTimes    map[string]*time.Time // key format: "componentSlug/subComponentSlug"
-	GetLastPingError error
+	UpsertError           error
+	MarkReportPersistedFn func(string, string, time.Time) error
+	UpsertFn              func(string, string, time.Time)
+	LastPingTimes         map[string]*time.Time // key format: "componentSlug/subComponentSlug"
+	GetLastPingError      error
 	// Captured data for assertions
 	UpsertedPings []struct {
 		ComponentSlug    string
@@ -326,8 +326,8 @@ func (m *MockComponentPingRepository) UpsertComponentReportPing(componentSlug, s
 }
 
 func (m *MockComponentPingRepository) MarkReportPersisted(componentSlug, subComponentSlug string, timestamp time.Time) error {
-	if m.MarkPersistedFn != nil {
-		return m.MarkPersistedFn(componentSlug, subComponentSlug, timestamp)
+	if m.MarkReportPersistedFn != nil {
+		return m.MarkReportPersistedFn(componentSlug, subComponentSlug, timestamp)
 	}
 	return nil
 }

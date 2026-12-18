@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,6 +25,12 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
+const (
+	lastPersistedMetric    string = "ship_dashboard_report_last_persisted_timestamp_seconds"
+	cacheAvailableMetric   string = "ship_dashboard_report_cache_available"
+	expectedIntervalMetric string = "ship_dashboard_report_expected_interval_seconds"
+)
+
 func TestDashboardAPIMetrics(t *testing.T) {
 	t.Setenv("SKIP_AUTH", "")
 	cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
@@ -35,11 +42,17 @@ func TestDashboardAPIMetrics(t *testing.T) {
 	for _, tc := range []struct{ method, path, label, statusClass string }{
 		{http.MethodGet, "/api/status/private-id?key=not-a-label", "/api/status/{componentName}", "4xx"},
 		{http.MethodPost, "/api/component-monitor/report", "/api/component-monitor/report", "4xx"},
+		{http.MethodOptions, "/api/component-monitor/report", routePreflight, "2xx"},
 		{"UNRECOGNIZED", "/api/private-payload", "unmatched", "4xx"},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.method == http.MethodOptions {
+				req.Header.Set("Origin", "https://example.test")
+				req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			}
+			handler.ServeHTTP(recorder, req)
 			method := tc.method
 			if method == "UNRECOGNIZED" {
 				method = "other"
@@ -75,13 +88,15 @@ func TestReportPersistenceMetrics(t *testing.T) {
 		name, wantedOutcome                        string
 		failOutageWrite, failMarker, failPingWrite bool
 		failAbsenceLookup                          bool
+		missingReasons                             bool
 		wantStatus                                 int
 	}{
 		{name: "successful entry", wantedOutcome: reportPersisted, wantStatus: http.StatusOK},
+		{name: "unhealthy entry without reasons rejects the entire report", missingReasons: true, wantStatus: http.StatusBadRequest},
 		{name: "failed outage write still returns HTTP success", wantedOutcome: reportFailed, failOutageWrite: true, wantStatus: http.StatusOK},
 		{name: "failed absence lookup still processes service health", wantedOutcome: reportFailed, failAbsenceLookup: true, wantStatus: http.StatusOK},
 		{name: "failed persistence marker still returns HTTP success", wantedOutcome: reportFailed, failMarker: true, wantStatus: http.StatusOK},
-		{name: "failed ping skips remaining entries", wantedOutcome: reportFailed, failPingWrite: true, wantStatus: http.StatusInternalServerError},
+		{name: "failed ping counts unattempted entries as failed", wantedOutcome: reportFailed, failPingWrite: true, wantStatus: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			metrics := newDashboardMetrics(prometheus.NewRegistry())
@@ -95,7 +110,7 @@ func TestReportPersistenceMetrics(t *testing.T) {
 				}
 			}
 			marked := 0
-			pings := &repositories.MockComponentPingRepository{MarkPersistedFn: func(_, _ string, _ time.Time) error {
+			pings := &repositories.MockComponentPingRepository{MarkReportPersistedFn: func(_, _ string, _ time.Time) error {
 				if tc.failMarker {
 					return errors.New("marker failed")
 				}
@@ -109,22 +124,34 @@ func TestReportPersistenceMetrics(t *testing.T) {
 				pings.UpsertError = errors.New("ping failed")
 				report.Statuses = append(report.Statuses, report.Statuses[0])
 			}
+			if tc.missingReasons {
+				report.Statuses = append(report.Statuses, singleStatusReport(types.StatusDown).Statuses[0])
+			}
 			body, err := json.Marshal(report)
 			require.NoError(t, err)
 			req := httptest.NewRequest(http.MethodPost, "/api/component-monitor/report", bytes.NewReader(body))
 			recorder := httptest.NewRecorder()
 			handler.PostComponentMonitorReportJSON(recorder, req.WithContext(context.WithValue(req.Context(), userContextKey, "test-sa")))
 			require.Equal(t, tc.wantStatus, recorder.Code)
-			metric := &dto.Metric{}
-			require.NoError(t, metrics.reportEntries.WithLabelValues(tc.wantedOutcome).Write(metric))
-			require.Equal(t, 1.0, metric.GetCounter().GetValue())
+			for _, outcome := range []string{reportPersisted, reportSkipped, reportFailed} {
+				want := 0.0
+				if outcome == tc.wantedOutcome {
+					want = float64(len(report.Statuses))
+				}
+				metric := &dto.Metric{}
+				require.NoError(t, metrics.reportEntries.WithLabelValues(outcome).Write(metric))
+				require.Equal(t, want, metric.GetCounter().GetValue(), "outcome: %s", outcome)
+			}
 			require.Equal(t, tc.wantedOutcome == reportPersisted, marked == 1)
 			if tc.failAbsenceLookup {
 				require.Len(t, manager.CreatedOutages, 1)
 			}
 			if tc.failPingWrite {
-				require.NoError(t, metrics.reportEntries.WithLabelValues(reportSkipped).Write(metric))
-				require.Equal(t, 1.0, metric.GetCounter().GetValue())
+				require.Len(t, pings.UpsertedPings, 1)
+			}
+			if tc.missingReasons {
+				require.Empty(t, pings.UpsertedPings)
+				require.Empty(t, manager.CreatedOutages)
 			}
 		})
 	}
@@ -167,26 +194,23 @@ func TestReportFreshnessUsesDurableSnapshots(t *testing.T) {
 		}
 		return values
 	}
-	const lastMetric string = "ship_dashboard_report_last_persisted_timestamp_seconds"
-	const availability string = "ship_dashboard_report_cache_available"
-	const cadence string = "ship_dashboard_report_expected_interval_seconds"
 	cache, registry := newCache()
-	require.NotContains(t, read(registry), lastMetric)
+	require.NotContains(t, read(registry), lastPersistedMetric)
 	stamp := time.Now().Truncate(time.Second)
 	require.NoError(t, pings.UpsertComponentReportPing(component, sub, stamp))
 	require.NoError(t, cache.refresh(context.Background()))
-	require.Equal(t, map[string]float64{availability: 1, cadence: 90, lastMetric: 0}, read(registry))
+	require.Equal(t, map[string]float64{cacheAvailableMetric: 1, expectedIntervalMetric: 90, lastPersistedMetric: 0}, read(registry))
 	require.NoError(t, pings.MarkReportPersisted(component, sub, stamp))
 	require.NoError(t, pings.MarkReportPersisted(component, sub, stamp.Add(-time.Minute)))
 	require.NoError(t, pings.UpsertComponentReportPing(component, sub, stamp.Add(time.Minute)))
 	cache, registry = newCache()
 	require.NoError(t, cache.refresh(context.Background()))
-	require.Equal(t, float64(stamp.Unix()), read(registry)[lastMetric])
+	require.Equal(t, float64(stamp.Unix()), read(registry)[lastPersistedMetric])
 	cache.snapshot.Store(&reportSnapshot{loadedAt: time.Now().Add(-2 * reportCacheMaxAge)})
-	require.Equal(t, map[string]float64{availability: 0, cadence: 90}, read(registry))
+	require.Equal(t, map[string]float64{cacheAvailableMetric: 0, expectedIntervalMetric: 90}, read(registry))
 	loadErr = errors.New("database unavailable")
 	require.ErrorIs(t, cache.refresh(context.Background()), loadErr)
-	require.Equal(t, map[string]float64{availability: 0, cadence: 90}, read(registry))
+	require.Equal(t, map[string]float64{cacheAvailableMetric: 0, expectedIntervalMetric: 90}, read(registry))
 }
 
 func TestReportFreshnessBackgroundRefresh(t *testing.T) {
@@ -195,10 +219,9 @@ func TestReportFreshnessBackgroundRefresh(t *testing.T) {
 		component := cfg.Components[0]
 		component.Subcomponents[0].Monitoring.Frequency = "1m"
 		initial := time.Now().Add(-time.Minute)
-		loads := 0
+		var loads atomic.Int32
 		cache := newReportFreshness(func() *types.DashboardConfig { return cfg }, func(context.Context) ([]types.ComponentReportPing, error) {
-			loads++
-			if loads > 1 {
+			if loads.Add(1) > 1 {
 				return nil, errors.New("database unavailable")
 			}
 			return []types.ComponentReportPing{{
@@ -209,10 +232,10 @@ func TestReportFreshnessBackgroundRefresh(t *testing.T) {
 		registry.MustRegister(cache)
 		read := func() map[string]float64 {
 			t.Helper()
-			before := loads
+			before := loads.Load()
 			families, err := registry.Gather()
 			require.NoError(t, err)
-			require.Equal(t, before, loads, "gathering must not load report pings")
+			require.Equal(t, before, loads.Load(), "gathering must not load report pings")
 			values := map[string]float64{}
 			for _, family := range families {
 				require.Len(t, family.Metric, 1)
@@ -229,17 +252,17 @@ func TestReportFreshnessBackgroundRefresh(t *testing.T) {
 			cache.run(ctx, logrus.New())
 		}()
 		synctest.Wait()
-		require.Equal(t, 1, loads, "initial load must not wait for the first tick")
+		require.EqualValues(t, 1, loads.Load(), "initial load must not wait for the first tick")
 		want := map[string]float64{
-			"ship_dashboard_report_cache_available":                  1,
-			"ship_dashboard_report_expected_interval_seconds":        60,
-			"ship_dashboard_report_last_persisted_timestamp_seconds": float64(initial.Unix()),
+			cacheAvailableMetric:   1,
+			expectedIntervalMetric: 60,
+			lastPersistedMetric:    float64(initial.Unix()),
 		}
 		require.Equal(t, want, read())
 
 		time.Sleep(reportCacheInterval)
 		synctest.Wait()
-		require.Equal(t, 2, loads)
+		require.EqualValues(t, 2, loads.Load())
 		require.Equal(t, want, read(), "refresh errors must preserve the last successful snapshot")
 
 		cancel()
@@ -250,10 +273,10 @@ func TestReportFreshnessBackgroundRefresh(t *testing.T) {
 			t.Fatal("refresh loop did not exit after cancellation")
 		}
 		time.Sleep(reportCacheMaxAge)
-		require.Equal(t, 2, loads, "cancellation must stop periodic loads")
+		require.EqualValues(t, 2, loads.Load(), "cancellation must stop periodic loads")
 		require.Equal(t, map[string]float64{
-			"ship_dashboard_report_cache_available":           0,
-			"ship_dashboard_report_expected_interval_seconds": 60,
+			cacheAvailableMetric:   0,
+			expectedIntervalMetric: 60,
 		}, read(), "the last successful snapshot must still expire")
 	})
 }

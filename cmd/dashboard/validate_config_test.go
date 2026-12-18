@@ -41,6 +41,21 @@ func TestLoadAndValidateConfigForValidateOnly(t *testing.T) {
 			},
 		},
 		{
+			name: "duplicate component and sub-component slugs after normalization",
+			config: &types.DashboardConfig{Components: []*types.Component{
+				{Name: "Test Component", Owners: []types.Owner{{User: "developer"}}, Subcomponents: []types.SubComponent{{Name: "Shared Name"}, {Name: "shared-name"}}},
+				{Name: "test-component", Owners: []types.Owner{{User: "developer"}}},
+			}},
+			wantErrs: []error{errors.New(`duplicate component slug "test-component"`), errors.New(`duplicate sub-component slug "shared-name" in component "Test Component"`)},
+		},
+		{
+			name: "matching sub-component slugs in different components are valid",
+			config: &types.DashboardConfig{Components: []*types.Component{
+				{Name: "First", Owners: []types.Owner{{User: "developer"}}, Subcomponents: []types.SubComponent{{Name: "Shared Name"}}},
+				{Name: "Second", Owners: []types.Owner{{User: "developer"}}, Subcomponents: []types.SubComponent{{Name: "shared-name"}}},
+			}},
+		},
+		{
 			name: "invalid config missing owner",
 			config: &types.DashboardConfig{
 				Components: []*types.Component{

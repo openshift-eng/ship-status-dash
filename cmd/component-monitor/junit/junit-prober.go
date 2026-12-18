@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
@@ -44,18 +45,9 @@ const (
 	defaultLastSuccessScanLimit = 5
 )
 
-type httpStatusError struct {
-	StatusCode int
-	URL        string
-}
-
-func (e *httpStatusError) Error() string {
-	return fmt.Sprintf("HTTP %d from %s", e.StatusCode, e.URL)
-}
-
 func isHTTP404(err error) bool {
-	var httpErr *httpStatusError
-	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound
+	var httpErr *probehttp.StatusError
+	return errors.As(err, &httpErr) && httpErr.Code == http.StatusNotFound
 }
 
 // junitHTTPClient is the HTTP client used to GET Prow and GCS resources. *http.Client implements it.
@@ -932,16 +924,16 @@ func (p *JUnitProber) fetchText(ctx context.Context, url string) (string, error)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return "", err
+		return "", &probehttp.TransportError{Cause: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return "", &httpStatusError{StatusCode: resp.StatusCode, URL: url}
+		return "", &probehttp.StatusError{Code: resp.StatusCode, Resource: url}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTextBodyBytes))
 	if err != nil {
-		return "", err
+		return "", &probehttp.TransportError{Cause: err}
 	}
 	return string(body), nil
 }

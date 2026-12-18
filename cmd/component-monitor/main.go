@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -430,7 +431,7 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 	return schedule
 }
 
-func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfigDir, dashboardURL, componentMonitorName, reportAuthToken string, log *logrus.Logger, parentCtx context.Context, metrics *monitorMetrics) (context.CancelFunc, error) {
+func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfigDir, dashboardURL, componentMonitorName, reportAuthToken string, log *logrus.Logger, parentCtx context.Context, metrics *monitorMetrics, stopPrevious func()) (func(), error) {
 	frequency, err := time.ParseDuration(config.Frequency)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse frequency: %w", err)
@@ -446,15 +447,26 @@ func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfi
 		return nil, fmt.Errorf("no probers configured")
 	}
 
+	if stopPrevious != nil {
+		log.Info("Stopping current orchestrator before starting replacement")
+		stopPrevious()
+	}
 	orchestratorCtx, orchestratorCancel := context.WithCancel(parentCtx)
 	client := NewReportClient(dashboardURL, componentMonitorName, reportAuthToken, metrics)
 	orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, metrics)
 	if metrics != nil {
 		metrics.cycleCadence.Set(frequency.Seconds())
 	}
-	go orchestrator.Run(orchestratorCtx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		orchestrator.Run(orchestratorCtx)
+	}()
 
-	return orchestratorCancel, nil
+	return func() {
+		orchestratorCancel()
+		<-done
+	}, nil
 }
 
 func main() {
@@ -547,11 +559,16 @@ func main() {
 			log.WithError(err).Fatal("Failed to start private metrics listener")
 		}
 	}
-	orchestratorCancel, err := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics)
+	stopOrchestrator, err := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics, nil)
 	if err != nil {
 		log.WithField("error", err).Fatal("Failed to start orchestrator")
 	}
-	defer orchestratorCancel()
+	var orchestratorMu sync.Mutex
+	defer func() {
+		orchestratorMu.Lock()
+		defer orchestratorMu.Unlock()
+		stopOrchestrator()
+	}()
 
 	healthMux := http.NewServeMux()
 	healthMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -569,20 +586,18 @@ func main() {
 	}()
 
 	// If the monitoring config changes, we need to stop the current orchestrator and start a new one with the new config
-	startOrchestrator := func() {
-		newCancel, startErr := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics)
+	configManager.OnUpdate(func(newConfig *types.ComponentMonitorConfig) {
+		orchestratorMu.Lock()
+		defer orchestratorMu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		newStop, startErr := startOrchestratorWithConfig(newConfig, opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics, stopOrchestrator)
 		if startErr != nil {
 			log.WithField("error", startErr).Error("Failed to start orchestrator with updated monitoringConfig, keeping existing orchestrator")
 			return
 		}
-
-		log.Info("Stopping current orchestrator and starting new one with updated monitoringConfig")
-		orchestratorCancel()
-		orchestratorCancel = newCancel
-	}
-
-	configManager.OnUpdate(func(newConfig *types.ComponentMonitorConfig) {
-		startOrchestrator()
+		stopOrchestrator = newStop
 	})
 
 	<-ctx.Done()

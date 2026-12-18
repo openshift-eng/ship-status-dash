@@ -11,11 +11,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	promapi "github.com/prometheus/client_golang/api"
+	promclientv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
+	"ship-status-dash/cmd/component-monitor/junit"
 	"ship-status-dash/pkg/types"
 )
 
@@ -35,7 +39,7 @@ func probeWithStatus(status types.Status, err error) metricsProber {
 	}
 }
 
-func TestConfiguredOrchestratorCycleIntervalMetric(t *testing.T) {
+func TestStartOrchestratorWithConfig_CycleIntervalMetric(t *testing.T) {
 	for _, tc := range []struct {
 		frequency string
 		seconds   float64
@@ -56,9 +60,18 @@ func TestConfiguredOrchestratorCycleIntervalMetric(t *testing.T) {
 			metrics := newMonitorMetrics(registry)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			stop, err := startOrchestratorWithConfig(config, "", "http://localhost", "monitor", "", logrus.New(), ctx, metrics)
+			metrics.cycleCadence.Set(3)
+			stopped := false
+			stopPrevious := func() {
+				sample := &dto.Metric{}
+				require.NoError(t, metrics.cycleCadence.Write(sample))
+				require.Equal(t, 3.0, sample.GetGauge().GetValue(), "cadence must not change before the old cycle stops")
+				stopped = true
+			}
+			stop, err := startOrchestratorWithConfig(config, "", "http://localhost", "monitor", "", logrus.New(), ctx, metrics, stopPrevious)
 			require.NoError(t, err)
 			t.Cleanup(stop)
+			require.True(t, stopped)
 
 			families, err := registry.Gather()
 			require.NoError(t, err)
@@ -167,15 +180,57 @@ func TestClassifyProbe(t *testing.T) {
 		status     types.Status
 		err        error
 	}{
-		{name: "healthy", status: types.StatusHealthy, want: "healthy"},
-		{name: "unhealthy", status: types.StatusDown, want: "unhealthy"},
-		{name: "probe deadline", err: context.DeadlineExceeded, want: "timeout"},
-		{name: "probe canceled", err: context.Canceled, want: "canceled"},
-		{name: "probe execution error", err: errors.New("invalid probe"), want: "execution_error"},
+		{name: "healthy", status: types.StatusHealthy, want: outcomeHealthy},
+		{name: "unhealthy", status: types.StatusDown, want: outcomeUnhealthy},
+		{name: "probe deadline", err: &probehttp.TransportError{Cause: context.DeadlineExceeded}, want: outcomeTimeout},
+		{name: "probe canceled", err: &probehttp.TransportError{Cause: context.Canceled}, want: outcomeCanceled},
+		{name: "probe execution error", err: errors.New("invalid probe"), want: outcomeExecutionError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := ProbeResult{ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{Status: tc.status}, Error: tc.err}
 			require.Equal(t, tc.want, classifyProbe(result))
+		})
+	}
+}
+
+func TestRemoteProbeFailureOutcomes(t *testing.T) {
+	for _, failure := range []struct {
+		name, want, body string
+		code             int
+		err              error
+	}{
+		{name: "network failure", want: outcomeTransportError, err: errors.New("connection failed")},
+		{name: "rejected request", want: outcomeHTTPRejected, code: http.StatusBadRequest, body: `{"status":"error","errorType":"bad_data","error":"invalid request"}`},
+		{name: "invalid success body", want: outcomeExecutionError, code: http.StatusOK, body: "invalid"},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				transport := metricsTransport(func(*http.Request) (*http.Response, error) {
+					if failure.err != nil {
+						return nil, failure.err
+					}
+					return &http.Response{StatusCode: failure.code, Body: io.NopCloser(strings.NewReader(failure.body))}, nil
+				})
+				client := &http.Client{Transport: transport}
+				promClient, err := promapi.NewClient(promapi.Config{Address: "http://prometheus.test", RoundTripper: transport})
+				require.NoError(t, err)
+				promAPI := promclientv1.NewAPI(probePrometheusClient{Client: promClient})
+				for _, probe := range []Prober{
+					NewJiraProber("component", "sub", "http://jira.test", "project = test", types.SeverityDown, client),
+					NewPrometheusProber("component", "sub", promAPI, []types.PrometheusQuery{{Query: "up"}}),
+				} {
+					results := make(chan ProbeResult, 1)
+					probe.Probe(t.Context(), results)
+					require.Equal(t, failure.want, classifyProbe(<-results), "prober: %T", probe)
+				}
+				if failure.code != http.StatusOK {
+					probe := junitProber{prober: junit.NewJUnitProber("component", "sub", "", []string{"job"}, time.Hour, types.SeverityDown,
+						junit.JUnitProberSettings{ArtifactPath: "artifacts/junit.xml"}, client)}
+					results := make(chan ProbeResult, 1)
+					probe.Probe(t.Context(), results)
+					require.Equal(t, failure.want, classifyProbe(<-results))
+				}
+			})
 		})
 	}
 }

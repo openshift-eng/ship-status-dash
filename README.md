@@ -44,3 +44,5 @@ Both Go services accept `--metrics-listen-address` (empty by default). Use a ded
 The dashboard reads component definitions and settings from a YAML config file (synced from openshift/release via git-sync in production). This includes component owners, monitoring config, and `trusted_delegators` for delegated write authorization. Set `exclude_from_main_outage_well: true` on a sub-component to keep it out of the home-page In Outage well and the ship-logo fire indicator. `team_slos` defines per-team SLO objectives. See [API_ENDPOINTS.md](API_ENDPOINTS.md) for endpoint details.
 
 Each configured `monitoring` block must set `frequency` to a positive Go duration such as `30s` or `5m`. The dashboard rejects invalid cadences at startup and on config reload.
+
+Component names must produce unique slugs across the dashboard. Sub-component names must produce unique slugs within their parent component.

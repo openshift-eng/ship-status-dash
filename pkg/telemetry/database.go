@@ -39,9 +39,10 @@ func WithDatabaseMetrics(db *gorm.DB, registry *prometheus.Registry) *gorm.DB {
 }
 
 // ObserveDB starts timing an operation and returns a function to defer to record its duration and final error outcome.
+// It is a no-op if result is nil.
 func ObserveDB(ctx context.Context, operation string, result *error) func() {
 	duration, ok := ctx.Value(databaseMetricsKey{}).(*prometheus.HistogramVec)
-	if !ok {
+	if !ok || result == nil {
 		return func() {}
 	}
 	start := time.Now()

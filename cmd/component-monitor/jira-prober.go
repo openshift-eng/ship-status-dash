@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 )
 
@@ -150,16 +151,16 @@ func (p *JiraProber) getSearchPage(ctx context.Context, nextPageToken string) (*
 
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &probehttp.TransportError{Cause: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, &probehttp.StatusError{Code: resp.StatusCode, Resource: "Jira search"}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jira search returned HTTP %d", resp.StatusCode)
+		return nil, &probehttp.TransportError{Cause: err}
 	}
 
 	var parsed jiraSearchResponse

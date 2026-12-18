@@ -38,7 +38,7 @@ func startMetricsServer(ctx context.Context, address string, registry *prometheu
 	go func() {
 		<-ctx.Done()
 		if err := server.Close(); err != nil {
-			log.WithError(err).Warn("Failed to close metrics listener")
+			log.WithError(err).Error("Failed to close metrics listener")
 		}
 	}()
 	go func() {

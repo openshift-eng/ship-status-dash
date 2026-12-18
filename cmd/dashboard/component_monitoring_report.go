@@ -98,6 +98,10 @@ func (p *ComponentMonitorReportProcessor) ValidateRequest(req *types.ComponentMo
 			errors = append(errors, fmt.Errorf("improper component monitor source: %s for: %s/%s", req.ComponentMonitor, status.ComponentSlug, status.SubComponentSlug))
 		}
 
+		if status.Status != types.StatusHealthy && len(status.Reasons) == 0 {
+			errors = append(errors, fmt.Errorf("%s/%s: unhealthy status requires at least one reason", status.ComponentSlug, status.SubComponentSlug))
+		}
+
 		for index, reason := range status.Reasons {
 			if err := reason.Type.Validate(); err != nil {
 				errors = append(errors, fmt.Errorf("%s/%s reasons[%d]: %w", status.ComponentSlug, status.SubComponentSlug, index, err))
@@ -121,7 +125,7 @@ func (p *ComponentMonitorReportProcessor) Process(req *types.ComponentMonitorRep
 
 	var processingErrors []error
 	visited := 0
-	defer func() { p.recordEntries(reportSkipped, len(req.Statuses)-visited) }()
+	defer func() { p.recordEntries(reportFailed, len(req.Statuses)-visited) }()
 	for _, status := range req.Statuses {
 		visited++
 		statusLogger := logger.WithFields(logrus.Fields{
@@ -443,7 +447,7 @@ func (p *ComponentMonitorReportProcessor) createMonitorOutage(
 		outage.ConfirmedAt = sql.NullTime{Time: now, Valid: true}
 	}
 	if message, valid := outage.Validate(); !valid {
-		return reportEntryResult{requestErr: fmt.Errorf("validation failed: %s", message)}
+		return reportEntryResult{requestErr: fmt.Errorf("validating monitor outage for %s/%s: %s", status.ComponentSlug, status.SubComponentSlug, message)}
 	}
 	distinct := types.NewReasons(nil, reasons)
 	if err := p.outageManager.CreateOutage(&outage, distinct, monitorName, ""); err != nil {

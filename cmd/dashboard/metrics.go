@@ -17,6 +17,7 @@ const (
 	reportFailed     string = "failed"
 	methodOther      string = "other"
 	statusClassOther string = "other"
+	routePreflight   string = "preflight"
 )
 
 type dashboardMetrics struct {
@@ -62,6 +63,9 @@ func (m *dashboardMetrics) instrumentAPI(next http.Handler) http.Handler {
 			return
 		}
 		route := "unmatched"
+		if req.Method == http.MethodOptions && req.Header.Get("Origin") != "" && req.Header.Get("Access-Control-Request-Method") != "" {
+			route = routePreflight
+		}
 		result := httpsnoop.CaptureMetrics(next, w, req.WithContext(context.WithValue(req.Context(), requestRouteKey{}, &route)))
 		method := req.Method
 		switch method {

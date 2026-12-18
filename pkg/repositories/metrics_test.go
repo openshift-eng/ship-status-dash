@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -54,9 +55,12 @@ func TestRepositoryOperationMetrics(t *testing.T) {
 		}
 		counts[[2]string{operation, outcome}] = metric.GetHistogram().GetSampleCount()
 	}
-	require.Equal(t, map[[2]string]uint64{
+	want := map[[2]string]uint64{
 		{telemetry.ReportPingWrite, "success"}: 1, {telemetry.ReportMarkWrite, "success"}: 1, {telemetry.ReportMarkWrite, "error"}: 1,
 		{telemetry.ReportCacheRead, "success"}: 1, {telemetry.OutageRead, "not_found"}: 1,
 		{telemetry.HistoryRead, "success"}: 1, {telemetry.SLORead, "success"}: 1,
-	}, counts)
+	}
+	if diff := cmp.Diff(want, counts); diff != "" {
+		t.Errorf("repository metric counts mismatch (-want +got):\n%s", diff)
+	}
 }

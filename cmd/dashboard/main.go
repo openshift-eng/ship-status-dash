@@ -137,17 +137,25 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 
 	var errs []error
 
+	cfg.AssignSlugs()
+	componentSlugs := sets.New[string]()
 	for _, component := range cfg.Components {
 		if len(component.Owners) == 0 {
 			errs = append(errs, fmt.Errorf("component must have at least one owner: %s", component.Name))
 		}
-	}
-
-	cfg.AssignSlugs()
-	for _, component := range cfg.Components {
-		for i := range component.Subcomponents {
-			if component.Subcomponents[i].ReportThreshold <= 0 {
-				component.Subcomponents[i].ReportThreshold = types.DefaultReportThreshold
+		if componentSlugs.Has(component.Slug) {
+			errs = append(errs, fmt.Errorf("duplicate component slug %q (component %q)", component.Slug, component.Name))
+		}
+		componentSlugs.Insert(component.Slug)
+		subSlugs := sets.New[string]()
+		for index := range component.Subcomponents {
+			sub := &component.Subcomponents[index]
+			if subSlugs.Has(sub.Slug) {
+				errs = append(errs, fmt.Errorf("duplicate sub-component slug %q in component %q", sub.Slug, component.Name))
+			}
+			subSlugs.Insert(sub.Slug)
+			if sub.ReportThreshold <= 0 {
+				sub.ReportThreshold = types.DefaultReportThreshold
 			}
 		}
 	}

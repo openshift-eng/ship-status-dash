@@ -82,7 +82,7 @@ func TestServe(t *testing.T) {
 	}
 }
 
-func TestMetricsServerStopsOnCancellation(t *testing.T) {
+func TestStartMetricsServerStopsOnCancellation(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(prometheus.NewGauge(prometheus.GaugeOpts{Name: "ship_serve_test", Help: "Metrics server test gauge."}))
 	ctx, cancel := context.WithCancel(t.Context())

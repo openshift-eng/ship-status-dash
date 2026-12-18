@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
@@ -328,11 +329,17 @@ func classifyProbe(result ProbeResult) string {
 		return outcomeUnhealthy
 	}
 	var timeout net.Error
+	var transportErr *probehttp.TransportError
+	var statusErr *probehttp.StatusError
 	switch {
 	case errors.Is(result.Error, context.Canceled):
 		return outcomeCanceled
 	case errors.Is(result.Error, context.DeadlineExceeded), errors.As(result.Error, &timeout) && timeout.Timeout():
 		return outcomeTimeout
+	case errors.As(result.Error, &statusErr):
+		return outcomeHTTPRejected
+	case errors.As(result.Error, &transportErr):
+		return outcomeTransportError
 	default:
 		return outcomeExecutionError
 	}
