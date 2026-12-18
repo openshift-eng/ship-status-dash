@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,44 @@ func probeWithStatus(status types.Status, err error) metricsProber {
 		results <- ProbeResult{ComponentMonitorReportComponentStatus: types.ComponentMonitorReportComponentStatus{
 			ComponentSlug: "component", SubComponentSlug: "sub", Status: status,
 		}, Error: err}
+	}
+}
+
+func TestConfiguredOrchestratorCycleIntervalMetric(t *testing.T) {
+	for _, tc := range []struct {
+		frequency string
+		seconds   float64
+	}{
+		{frequency: "5s", seconds: 5},
+		{frequency: "1250ms", seconds: 1.25},
+	} {
+		t.Run(tc.frequency, func(t *testing.T) {
+			config := &types.ComponentMonitorConfig{
+				Frequency: tc.frequency,
+				Components: []types.MonitoringComponent{{
+					ComponentSlug:    "component",
+					SubComponentSlug: "sub",
+					HTTPMonitor:      &types.HTTPMonitor{URL: "http://localhost", Code: http.StatusOK, RetryAfter: "100ms"},
+				}},
+			}
+			registry := prometheus.NewRegistry()
+			metrics := newMonitorMetrics(registry)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			stop, err := startOrchestratorWithConfig(config, "", "http://localhost", "monitor", "", logrus.New(), ctx, metrics)
+			require.NoError(t, err)
+			t.Cleanup(stop)
+
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			index := slices.IndexFunc(families, func(family *dto.MetricFamily) bool {
+				return family.GetName() == "ship_monitor_cycle_interval_seconds"
+			})
+			require.NotEqual(t, -1, index, "missing cycle interval metric")
+			samples := families[index].GetMetric()
+			require.Len(t, samples, 1)
+			require.Equal(t, tc.seconds, samples[0].GetGauge().GetValue())
+		})
 	}
 }
 

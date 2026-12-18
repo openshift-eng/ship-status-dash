@@ -158,6 +158,12 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 
 	for _, component := range cfg.Components {
 		for _, sub := range component.Subcomponents {
+			if sub.Monitoring != nil {
+				frequency, err := time.ParseDuration(sub.Monitoring.Frequency)
+				if err != nil || frequency <= 0 {
+					errs = append(errs, fmt.Errorf("monitoring.frequency for %s/%s must be a positive duration, got %q", component.Name, sub.Name, sub.Monitoring.Frequency))
+				}
+			}
 			for _, tagName := range sub.Tags {
 				found := false
 				for _, configTag := range cfg.Tags {

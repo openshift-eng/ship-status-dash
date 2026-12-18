@@ -126,6 +126,41 @@ func TestLoadAndValidateConfigForValidateOnly(t *testing.T) {
 	}
 }
 
+func TestLoadAndValidateMonitoringFrequency(t *testing.T) {
+	for _, tc := range []struct {
+		name, frequency string
+		valid           bool
+	}{
+		{name: "positive", frequency: "1500ms", valid: true},
+		{name: "missing"},
+		{name: "invalid", frequency: "soon"},
+		{name: "zero", frequency: "0s"},
+		{name: "negative", frequency: "-5s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := types.DashboardConfig{Components: []*types.Component{{
+				Name:   "Build Farm",
+				Owners: []types.Owner{{User: "developer"}},
+				Subcomponents: []types.SubComponent{{
+					Name:       "Build 01",
+					Monitoring: &types.Monitoring{ComponentMonitor: "build-monitor", Frequency: tc.frequency},
+				}},
+			}}}
+			data, err := yaml.Marshal(&config)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+
+			_, err = loadAndValidateConfig(logrus.New(), path)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "monitoring.frequency for Build Farm/Build 01 must be a positive duration")
+			}
+		})
+	}
+}
+
 func TestValidateOnlyOptionsValidation(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte("components: []\n"), 0o600); err != nil {

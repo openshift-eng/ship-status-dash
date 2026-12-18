@@ -31,9 +31,8 @@ func NewGORMComponentPingRepository(db *gorm.DB) ComponentPingRepository {
 	return &gormComponentPingRepository{db: db}
 }
 
-// UpsertComponentReportPing creates or updates a ComponentReportPing record.
-// There should only be one record per component/sub_component combination.
-// The unique constraint on (component_name, sub_component_name) ensures this at the database level.
+// UpsertComponentReportPing advances a live ping only for a newer timestamp.
+// A soft-deleted ping still reserves its unique key and cannot be updated.
 func (r *gormComponentPingRepository) UpsertComponentReportPing(componentSlug, subComponentSlug string, timestamp time.Time) (err error) {
 	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.ReportPingWrite, &err)()
 	ping := types.ComponentReportPing{
@@ -42,11 +41,20 @@ func (r *gormComponentPingRepository) UpsertComponentReportPing(componentSlug, s
 		Time:             timestamp,
 	}
 
-	return r.db.Clauses(clause.OnConflict{
+	result := r.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "component_name"}, {Name: "sub_component_name"}},
 		DoUpdates: clause.AssignmentColumns([]string{"time", "updated_at"}),
 		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("component_report_pings.time < excluded.time AND component_report_pings.deleted_at IS NULL")}},
-	}).Create(&ping).Error
+	}).Create(&ping)
+	if result.Error != nil || result.RowsAffected != 0 {
+		return result.Error
+	}
+
+	var livePing types.ComponentReportPing
+	if err := r.db.Select("id").Where("component_name = ? AND sub_component_name = ?", componentSlug, subComponentSlug).Take(&livePing).Error; err != nil {
+		return fmt.Errorf("verify live report ping after upsert for component %q, sub-component %q: %w", componentSlug, subComponentSlug, err)
+	}
+	return nil
 }
 
 func (r *gormComponentPingRepository) MarkReportPersisted(componentSlug, subComponentSlug string, timestamp time.Time) (err error) {

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
+// These constants are stable operation label values used with ObserveDB.
 const (
 	ReportPingWrite string = "report_ping_write"
 	ReportMarkWrite string = "report_mark_write"
@@ -17,7 +18,9 @@ const (
 	OutageRead      string = "outage_read"
 	HistoryRead     string = "history_read"
 	SLORead         string = "slo_read"
+)
 
+const (
 	outcomeSuccess  string = "success"
 	outcomeNotFound string = "not_found"
 	outcomeError    string = "error"

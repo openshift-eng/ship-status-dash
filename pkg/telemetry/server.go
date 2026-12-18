@@ -13,7 +13,8 @@ import (
 )
 
 // Serve starts an HTTP metrics listener that stops when ctx is canceled.
-// An empty address disables the listener; bind errors are returned synchronously.
+// An empty address disables the listener; otherwise registry and log are required.
+// Validation and bind errors are returned synchronously.
 func Serve(ctx context.Context, address string, registry *prometheus.Registry, log *logrus.Logger) error {
 	_, err := startMetricsServer(ctx, address, registry, log)
 	return err
@@ -22,6 +23,12 @@ func Serve(ctx context.Context, address string, registry *prometheus.Registry, l
 func startMetricsServer(ctx context.Context, address string, registry *prometheus.Registry, log *logrus.Logger) (net.Addr, error) {
 	if address == "" {
 		return nil, nil
+	}
+	if registry == nil {
+		return nil, errors.New("metrics registry is required")
+	}
+	if log == nil {
+		return nil, errors.New("metrics logger is required")
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
