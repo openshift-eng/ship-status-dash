@@ -1324,6 +1324,7 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 						ComponentSlug:    "test-component",
 						SubComponentSlug: "test-subcomponent",
 						Status:           types.StatusDown,
+						Reasons:          []types.Reason{{Type: types.CheckTypeHTTP, Check: "health"}},
 					},
 				},
 			},
