@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -112,7 +113,8 @@ func (p *PrometheusProber) runQuery(ctx context.Context, query string, duration 
 			break
 		}
 		lastErr = err
-		if responseCode != 0 && responseCode/100 != 2 {
+		successStatus := responseCode >= http.StatusOK && responseCode < http.StatusMultipleChoices
+		if responseCode != 0 && !successStatus {
 			lastErr = &probehttp.StatusError{Code: responseCode, Resource: "Prometheus query", Cause: err}
 		}
 

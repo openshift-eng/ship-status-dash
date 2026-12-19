@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -85,6 +86,9 @@ func requireRepositoryMetric(t *testing.T, registry *prometheus.Registry, operat
 	for _, label := range metrics[0].GetLabel() {
 		labels[label.GetName()] = label.GetValue()
 	}
-	require.Equal(t, map[string]string{"operation": operation, "outcome": outcome}, labels)
+	wantLabels := map[string]string{"operation": operation, "outcome": outcome}
+	if diff := cmp.Diff(wantLabels, labels); diff != "" {
+		t.Fatalf("repository metric labels mismatch (-want +got):\n%s", diff)
+	}
 	require.EqualValues(t, 1, metrics[0].GetHistogram().GetSampleCount())
 }
