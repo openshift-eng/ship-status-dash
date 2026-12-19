@@ -19,11 +19,13 @@ The component-monitor runs as a standalone service that:
 - Creates probers for each configured component/sub-component
 - Wakes on the instance `frequency`, starts only probes that are due, and reports those results
 - Sends probe results to the dashboard API via HTTP POST requests
-- Does not expose any HTTP endpoints itself (only makes outbound requests)
+- Serves `/health` and can expose `/metrics` on a separate internal listener with `--metrics-listen-address`.
 
 ## Probe scheduling
 
 Instance `frequency` (required at the top of the YAML) is the orchestrator tick and the default cadence for every component entry. Each cycle the orchestrator starts only probes whose cadence has elapsed, waits up to the instance `frequency` for those results, then sleeps until the next tick.
+
+On reload, the replacement starts after the previous cycle has stopped. Probe metrics distinguish `transport_error`, `http_rejected`, and `execution_error`, as well as timeouts and cancellations. An unexpected status code from a direct HTTP health check remains an `unhealthy` result when confirmed, and can still trigger an outage.
 
 An entry may set its own `frequency` as a sibling of the `*_monitor` blocks to run less often than the instance default:
 

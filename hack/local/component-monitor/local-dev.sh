@@ -41,11 +41,16 @@ kill_processes_on_port() {
 }
 
 COMPONENT_MONITOR_HEALTH_PORT=8082
+COMPONENT_MONITOR_METRICS_PORT=9182
 
 echo "Ensuring ports 8081, $COMPONENT_MONITOR_HEALTH_PORT, and 9090 are free..."
 kill_processes_on_port 8081 "Stopping processes on port 8081..."
 kill_processes_on_port $COMPONENT_MONITOR_HEALTH_PORT "Stopping processes on port $COMPONENT_MONITOR_HEALTH_PORT..."
 kill_processes_on_port 9090 "Stopping processes on port 9090..."
+if lsof -iTCP:"$COMPONENT_MONITOR_METRICS_PORT" -sTCP:LISTEN > /dev/null 2>&1; then
+  echo "Error: Component-monitor metrics port $COMPONENT_MONITOR_METRICS_PORT is already in use"
+  exit 1
+fi
 
 cleanup() {
   local ec
@@ -121,15 +126,10 @@ else
     podman rm -f "$PROMETHEUS_CONTAINER_NAME" > /dev/null 2>&1 || true
   fi
 
-  # The checked-in config uses localhost, which won't work from inside a container.
-  # Generate a temp config that uses the podman host gateway.
-  PODMAN_PROMETHEUS_CONFIG=$(mktemp)
-  sed 's/localhost:8081/host.containers.internal:8081/g' "$PROMETHEUS_CONFIG_PATH" > "$PODMAN_PROMETHEUS_CONFIG"
-
   podman run -d \
     --name "$PROMETHEUS_CONTAINER_NAME" \
-    -p 9090:9090 \
-    -v "$PODMAN_PROMETHEUS_CONFIG:/etc/prometheus/prometheus.yml:ro" \
+    --network host \
+    -v "$PROMETHEUS_CONFIG_PATH:/etc/prometheus/prometheus.yml:ro" \
     quay.io/prometheus/prometheus:latest \
     --config.file=/etc/prometheus/prometheus.yml \
     --storage.tsdb.path=/prometheus \
@@ -165,7 +165,7 @@ echo "Starting component-monitor..."
 COMPONENT_MONITOR_LOG="$LOG_DIR/component-monitor-local-dev.log"
 echo "Component-monitor logs: $COMPONENT_MONITOR_LOG"
 
-go run ./cmd/component-monitor --config-path hack/local/component-monitor/config.yaml --dashboard-url "$DASHBOARD_URL" --name local-component-monitor --report-auth-token-file "$COMPONENT_MONITOR_TOKEN" --health-port "$COMPONENT_MONITOR_HEALTH_PORT" > "$COMPONENT_MONITOR_LOG" 2>&1 &
+go run ./cmd/component-monitor --config-path hack/local/component-monitor/config.yaml --dashboard-url "$DASHBOARD_URL" --name local-component-monitor --report-auth-token-file "$COMPONENT_MONITOR_TOKEN" --health-port "$COMPONENT_MONITOR_HEALTH_PORT" --metrics-listen-address "127.0.0.1:$COMPONENT_MONITOR_METRICS_PORT" > "$COMPONENT_MONITOR_LOG" 2>&1 &
 COMPONENT_MONITOR_PID=$!
 
 echo "Waiting for component-monitor to be ready..."
@@ -196,6 +196,7 @@ else
   echo "  Prometheus: http://localhost:9090 (container $PROMETHEUS_CONTAINER_NAME)"
 fi
 echo "  Component monitor: pid $COMPONENT_MONITOR_PID"
+echo "  Component-monitor metrics: http://127.0.0.1:$COMPONENT_MONITOR_METRICS_PORT/metrics"
 echo ""
 echo "Log files:"
 echo "  Mock component: $MOCK_COMPONENT_LOG"

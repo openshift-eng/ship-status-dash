@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 	"ship-status-dash/pkg/utils"
 )
@@ -22,6 +24,26 @@ import (
 // inClusterConfigName is the special cluster name that indicates the component monitor
 // should use in-cluster Kubernetes configuration instead of a kubeconfig file.
 const inClusterConfigName = "in-cluster"
+
+type prometheusResponseCodeKey struct{}
+
+type probePrometheusClient struct {
+	promapi.Client
+}
+
+func (client probePrometheusClient) Do(ctx context.Context, req *http.Request) (*http.Response, []byte, error) {
+	response, body, err := client.Client.Do(ctx, req)
+	if code, ok := ctx.Value(prometheusResponseCodeKey{}).(*int); ok {
+		*code = 0
+		if response != nil {
+			*code = response.StatusCode
+		}
+	}
+	if err != nil {
+		err = &probehttp.TransportError{Cause: err}
+	}
+	return response, body, err
+}
 
 // setDefaultStepValues sets default step values for Prometheus queries that have a duration but no step specified.
 func setDefaultStepValues(config *types.ComponentMonitorConfig) {
@@ -226,7 +248,7 @@ func createPrometheusClients(components []types.MonitoringComponent, kubeconfigD
 			if err != nil {
 				return nil, fmt.Errorf("failed to create prometheus client for cluster %s: %w", loc.Cluster, err)
 			}
-			prometheusAPI := promclientv1.NewAPI(client)
+			prometheusAPI := promclientv1.NewAPI(probePrometheusClient{Client: client})
 			clients[key] = prometheusAPI
 		} else if loc.URL != "" {
 			client, err := promapi.NewClient(promapi.Config{
@@ -235,7 +257,7 @@ func createPrometheusClients(components []types.MonitoringComponent, kubeconfigD
 			if err != nil {
 				return nil, fmt.Errorf("failed to create prometheus client for %s: %w", loc.URL, err)
 			}
-			prometheusAPI := promclientv1.NewAPI(client)
+			prometheusAPI := promclientv1.NewAPI(probePrometheusClient{Client: client})
 			clients[key] = prometheusAPI
 		}
 	}

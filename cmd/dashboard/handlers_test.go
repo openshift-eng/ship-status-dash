@@ -47,7 +47,7 @@ func newTestHandlersWithSLO(t *testing.T, cfg *types.DashboardConfig, om outage.
 	triageNoteRepo := &repositories.MockTriageNoteRepository{}
 	outageLinkRepo := &repositories.MockOutageLinkRepository{}
 	cache := &auth.MockGroupMembershipProvider{Groups: groups}
-	return NewHandlers(logrus.New(), cfgManager, om, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, cache)
+	return NewHandlers(logrus.New(), cfgManager, om, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, cache, nil)
 }
 
 // minimalDashboardConfig is a tiny valid config (one component, one sub-component) for handler tests.

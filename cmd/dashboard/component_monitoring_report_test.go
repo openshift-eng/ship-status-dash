@@ -1324,6 +1324,7 @@ func TestComponentMonitorReportProcessor_ValidateRequest(t *testing.T) {
 						ComponentSlug:    "test-component",
 						SubComponentSlug: "test-subcomponent",
 						Status:           types.StatusDown,
+						Reasons:          []types.Reason{{Type: types.CheckTypeHTTP, Check: "health"}},
 					},
 				},
 			},
@@ -1419,7 +1420,7 @@ func TestPostComponentMonitorReportJSON_RejectsMalformedReasons(t *testing.T) {
 			manager := &outage.MockOutageManager{}
 			pings := &repositories.MockComponentPingRepository{}
 			cfg := config.CreateTestConfigManager(repositories.TestConfig(true, false))
-			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil)
+			handler := NewHandlers(logrus.New(), cfg, manager, pings, nil, nil, nil, nil, nil)
 			valid := singleStatusReport(types.StatusDown, types.Reason{Type: types.CheckTypeHTTP, Check: "health"})
 			malformed := singleStatusReport(types.StatusDown, tt.reason)
 			valid.Statuses = append(valid.Statuses, malformed.Statuses...)
@@ -1447,7 +1448,9 @@ func TestComponentMonitorReportProcessor_ProcessSingleOutage_AppendsLinkForRepea
 	sub := &repositories.TestConfig(true, false).Components[0].Subcomponents[0]
 	reason.Links = []types.ReportedLink{{URL: url}}
 	status := singleStatusReport(types.StatusDown, reason).Statuses[0]
-	require.NoError(t, processor.processSingleOutage(status, active.CreatedBy, sub, time.Now(), logrus.NewEntry(logrus.New())))
+	result := processor.processSingleOutage(status, active.CreatedBy, sub, time.Now(), logrus.NewEntry(logrus.New()))
+	require.NoError(t, result.requestErr)
+	require.NoError(t, result.persistenceErr)
 	require.Len(t, manager.AddedLinks, 1)
 	assert.Equal(t, url, manager.AddedLinks[0].URL)
 	assert.Equal(t, active.ID, manager.AddedLinks[0].OutageID)
@@ -1489,7 +1492,7 @@ func TestComponentMonitorReportProcessor_Process_ContinuesAfterAppendFailures(t 
 		},
 	}
 	pingRepo := &repositories.MockComponentPingRepository{}
-	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logrus.New())
+	processor := NewComponentMonitorReportProcessor(manager, pingRepo, config.CreateTestConfigManager(cfg), logrus.New(), nil)
 
 	err := processor.Process(report)
 	require.ErrorIs(t, err, firstErr)
@@ -1678,7 +1681,7 @@ func TestComponentMonitorReportProcessor_ResolvesAbsentReportOutages(t *testing.
 				},
 			}
 
-			processor := NewComponentMonitorReportProcessor(m, pingRepo, config.CreateTestConfigManager(tt.config), logger)
+			processor := NewComponentMonitorReportProcessor(m, pingRepo, config.CreateTestConfigManager(tt.config), logger, nil)
 			require.NoError(t, processor.Process(tt.request))
 
 			if diff := cmp.Diff(tt.wantResolved, resolved); diff != "" {
@@ -1720,7 +1723,7 @@ func TestComponentMonitorReportProcessor_ResolvesAbsentReportOutageDuringChecker
 		<-checkerDone
 	})
 
-	processor := NewComponentMonitorReportProcessor(m, pingRepo, configManager, logger)
+	processor := NewComponentMonitorReportProcessor(m, pingRepo, configManager, logger, nil)
 	require.NoError(t, processor.Process(singleStatusReport(types.StatusHealthy, types.Reason{Type: types.CheckTypePrometheus})))
 
 	require.Len(t, m.UpdatedOutages, 1)

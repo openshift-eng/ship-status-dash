@@ -41,7 +41,7 @@ type Handlers struct {
 }
 
 // NewHandlers creates a new Handlers instance with the provided dependencies.
-func NewHandlers(logger *logrus.Logger, configManager *config.Manager[types.DashboardConfig], outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, triageNoteRepo repositories.TriageNoteRepository, outageLinkRepo repositories.OutageLinkRepository, sloRepo repositories.SLOWorkspaceRepository, groupCache auth.GroupMembershipProvider) *Handlers {
+func NewHandlers(logger *logrus.Logger, configManager *config.Manager[types.DashboardConfig], outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, triageNoteRepo repositories.TriageNoteRepository, outageLinkRepo repositories.OutageLinkRepository, sloRepo repositories.SLOWorkspaceRepository, groupCache auth.GroupMembershipProvider, metrics *dashboardMetrics) *Handlers {
 	return &Handlers{
 		logger:                 logger,
 		configManager:          configManager,
@@ -51,7 +51,7 @@ func NewHandlers(logger *logrus.Logger, configManager *config.Manager[types.Dash
 		outageLinkRepo:         outageLinkRepo,
 		sloRepo:                sloRepo,
 		groupCache:             groupCache,
-		monitorReportProcessor: NewComponentMonitorReportProcessor(outageManager, pingRepo, configManager, logger),
+		monitorReportProcessor: NewComponentMonitorReportProcessor(outageManager, pingRepo, configManager, logger, metrics),
 		externalPageCaches: map[string]*ExternalPageCache{
 			"spc-dashboard": NewExternalPageCache(
 				"https://storage.googleapis.com/ship-spc-dashboard/index.html",

@@ -47,6 +47,7 @@ kill_processes_on_port() {
 
 DASHBOARD_PORT="${DASHBOARD_PORT:-8180}"
 PROXY_PORT="${PROXY_PORT:-8443}"
+DASHBOARD_METRICS_PORT=9180
 
 echo "Ensuring ports $DASHBOARD_PORT and $PROXY_PORT are free..."
 kill_processes_on_port "$DASHBOARD_PORT" "Stopping processes on port $DASHBOARD_PORT..."
@@ -60,6 +61,10 @@ fi
 
 if lsof -i :$PROXY_PORT > /dev/null 2>&1; then
   echo "Error: Port $PROXY_PORT is already in use"
+  exit 1
+fi
+if lsof -iTCP:"$DASHBOARD_METRICS_PORT" -sTCP:LISTEN > /dev/null 2>&1; then
+  echo "Error: Dashboard metrics port $DASHBOARD_METRICS_PORT is already in use"
   exit 1
 fi
 
@@ -113,7 +118,7 @@ echo "Starting dashboard server..."
 DASHBOARD_LOG="$LOG_DIR/dashboard-local-dev.log"
 echo "Dashboard server logs: $DASHBOARD_LOG"
 
-go run ./cmd/dashboard --config hack/local/dashboard/config.yaml --port $DASHBOARD_PORT --dsn "$DSN" --hmac-secret-file "$HMAC_SECRET_FILE" --cors-origin "http://localhost:3030" --absent-report-check-interval 15s --trt-payload-prune-interval 15s --slack-base-url "http://localhost:3030" > "$DASHBOARD_LOG" 2>&1 &
+go run ./cmd/dashboard --config hack/local/dashboard/config.yaml --port $DASHBOARD_PORT --metrics-listen-address "127.0.0.1:$DASHBOARD_METRICS_PORT" --dsn "$DSN" --hmac-secret-file "$HMAC_SECRET_FILE" --cors-origin "http://localhost:3030" --absent-report-check-interval 15s --trt-payload-prune-interval 15s --slack-base-url "http://localhost:3030" > "$DASHBOARD_LOG" 2>&1 &
 DASHBOARD_PID=$!
 
 echo "Waiting for dashboard server to be ready..."
@@ -162,6 +167,7 @@ echo ""
 echo "Routes (matching production setup):"
 echo "  Public Route (no auth):     http://localhost:$DASHBOARD_PORT"
 echo "  Protected Route (with auth): http://localhost:$PROXY_PORT"
+echo "  Dashboard metrics: http://127.0.0.1:$DASHBOARD_METRICS_PORT/metrics"
 echo ""
 echo "Credentials: developer:password"
 echo "HMAC secret: $HMAC_SECRET_FILE"

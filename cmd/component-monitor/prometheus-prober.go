@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/prometheus/common/model"
 	"github.com/sirupsen/logrus"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 )
 
@@ -93,15 +95,17 @@ func (p *PrometheusProber) runQuery(ctx context.Context, query string, duration 
 
 		now := time.Now()
 		var err error
+		var responseCode int
+		queryCtx := context.WithValue(ctx, prometheusResponseCodeKey{}, &responseCode)
 		if isRange {
 			r := promclientv1.Range{
 				Start: now.Add(-dur),
 				End:   now,
 				Step:  stepDuration,
 			}
-			result, warnings, _, err = p.client.QueryRange(ctx, query, r)
+			result, warnings, _, err = p.client.QueryRange(queryCtx, query, r)
 		} else {
-			result, warnings, _, err = p.client.Query(ctx, query, now)
+			result, warnings, _, err = p.client.Query(queryCtx, query, now)
 		}
 
 		if err == nil {
@@ -109,6 +113,10 @@ func (p *PrometheusProber) runQuery(ctx context.Context, query string, duration 
 			break
 		}
 		lastErr = err
+		successStatus := responseCode >= http.StatusOK && responseCode < http.StatusMultipleChoices
+		if responseCode != 0 && !successStatus {
+			lastErr = &probehttp.StatusError{Code: responseCode, Resource: "Prometheus query", Cause: err}
+		}
 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -131,7 +139,8 @@ func (p *PrometheusProber) runQuery(ctx context.Context, query string, duration 
 		}
 
 		// Try to extract response body from Prometheus client error
-		if promErr, ok := lastErr.(*promclientv1.Error); ok {
+		var promErr *promclientv1.Error
+		if errors.As(lastErr, &promErr) {
 			logFields["error_type"] = string(promErr.Type)
 			if promErr.Detail != "" {
 				logFields["response_body"] = promErr.Detail
