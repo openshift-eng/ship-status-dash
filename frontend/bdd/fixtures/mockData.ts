@@ -524,6 +524,79 @@ export const mockTRTTeamSLO: TeamSLO = {
   items: [mockTRTPayloadItem, mockTRTQualifierStatesItem],
 }
 
+export const mockForceAcceptReason = 'Force-accepted: the blocking failure was a known flake.'
+
+const acceptedWithoutJobs: SLOItem = {
+  ...mockTRTPayloadItem,
+  id: 10,
+  item_key: 'accepted-empty',
+  outcome: 'Accepted',
+  details: { payload_url: 'https://example.com/payload', jobs: [] },
+  notes: '',
+  links: [],
+}
+
+export const mockTRTCompletedOutcomesTeamSLO: TeamSLO = {
+  ...mockTRTTeamSLO,
+  workspace: {
+    kind: 'payload_streams',
+    schema_version: 1,
+    spec: {
+      window: '24h',
+      min_accepted: 1,
+      recent_payloads: 5,
+      streams: [{ release_controller: 'amd64', name: acceptedWithoutJobs.group_key }],
+    },
+  },
+  evaluations: [
+    {
+      ...trtEvaluation,
+      met: true,
+      result: {
+        window: '24h',
+        target: { min_accepted: 1 },
+        streams: [
+          {
+            key: acceptedWithoutJobs.group_key,
+            release_controller: 'amd64',
+            accepted: 3,
+            met: true,
+            last_accepted_at: trtOccurredAt,
+          },
+        ],
+      },
+    },
+  ],
+  items: [
+    acceptedWithoutJobs,
+    {
+      ...acceptedWithoutJobs,
+      id: 11,
+      item_key: 'force-accepted-with-jobs',
+      notes: mockForceAcceptReason,
+      details: {
+        ...acceptedWithoutJobs.details,
+        controller_verdict: 'Rejected',
+        jobs: [
+          {
+            name: 'retained-failed-job',
+            url: 'https://example.com/retained-job',
+            state: 'failure',
+          },
+        ],
+      },
+    },
+    {
+      ...acceptedWithoutJobs,
+      id: 12,
+      item_key: 'force-accepted-empty',
+      notes: mockForceAcceptReason,
+    },
+    { ...acceptedWithoutJobs, id: 13, item_key: 'rejected-empty', outcome: 'Rejected' },
+    { ...acceptedWithoutJobs, id: 14, item_key: 'failed-empty', outcome: 'Failed' },
+  ],
+}
+
 const nightlyPending: SLOItem = {
   ...mockTRTPayloadItem,
   id: 12,

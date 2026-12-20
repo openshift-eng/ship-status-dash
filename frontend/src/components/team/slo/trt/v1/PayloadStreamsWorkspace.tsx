@@ -29,6 +29,7 @@ import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 const OUTCOME_PENDING = 'Pending'
 const OUTCOME_ACCEPTED = 'Accepted'
 const OUTCOME_REJECTED = 'Rejected'
+const OUTCOME_FAILED = 'Failed'
 const PAYLOAD_STACK_BREAKPOINT = 800
 
 type AnalysisStatus = 'Pending'
@@ -103,6 +104,7 @@ const payloadTintStatus = (outcome?: string): string | undefined => {
     case OUTCOME_ACCEPTED:
       return 'Healthy'
     case OUTCOME_REJECTED:
+    case OUTCOME_FAILED:
       return 'Down'
     default:
       return outcome ? 'Unknown' : undefined
@@ -458,6 +460,7 @@ interface FailedJobsProps {
   itemKey: string
   jobs: SLOJob[]
   notes: SLOSharedCause[]
+  showAllClear: boolean
   highlightedCause: string
   onFocusCause: (domId: string) => void
 }
@@ -497,7 +500,14 @@ const PendingJobs = ({ jobs, heading }: { jobs: SLOJob[]; heading: string }) => 
   )
 }
 
-const FailedJobs = ({ itemKey, jobs, notes, highlightedCause, onFocusCause }: FailedJobsProps) => {
+const FailedJobs = ({
+  itemKey,
+  jobs,
+  notes,
+  showAllClear,
+  highlightedCause,
+  onFocusCause,
+}: FailedJobsProps) => {
   const causesById = new Map(notes.map((note) => [note.id, note]))
   const [jobsOpen, setJobsOpen] = useState(jobs.length <= 3)
   return (
@@ -595,7 +605,11 @@ const FailedJobs = ({ itemKey, jobs, notes, highlightedCause, onFocusCause }: Fa
         </Box>
       ) : (
         <ClearJobs>
-          <ClearJobsIcon role="img" aria-label="No failed blocking jobs" />
+          {showAllClear ? (
+            <ClearJobsIcon role="img" aria-label="No failed blocking jobs" />
+          ) : (
+            <JobNote>No job results recorded</JobNote>
+          )}
         </ClearJobs>
       )}
       {notes.length > 0 && (
@@ -662,19 +676,25 @@ interface PayloadRowProps {
 const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowProps) => {
   const isPending = row.outcome === OUTCOME_PENDING
   const awaiting = awaitingAnalysis(row)
+  const status = payloadTintStatus(row.outcome)
+  const note = (row.notes ?? '').trim()
+  const verdict = row.details.controller_verdict
+  const showAllClear =
+    row.outcome === OUTCOME_ACCEPTED &&
+    !note &&
+    (verdict === undefined || verdict === OUTCOME_ACCEPTED)
   const finished =
     (!isPending || awaiting) && row.details.finished_at
       ? finishedLabel(row.details.finished_at)
       : ''
   const started = isPending && !awaiting ? startedLabel(row.occurred_at) : ''
-  const clear = !isPending && row.details.jobs.length === 0
   const tone: RowTone | undefined = awaiting
     ? 'down'
     : isPending
       ? 'pending'
-      : row.outcome === OUTCOME_REJECTED
+      : status === 'Down'
         ? 'down'
-        : clear
+        : status === 'Healthy'
           ? 'healthy'
           : undefined
   return (
@@ -750,7 +770,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
               </FactValue>
             </>
           )}
-          {!isPending && (row.notes ?? '').trim() !== '' && (
+          {!isPending && note !== '' && (
             <>
               <FactLabel>Note</FactLabel>
               <FactValue>
@@ -785,6 +805,7 @@ const PayloadRow = ({ row, highlightedCause, onFocusCause, onEdit }: PayloadRowP
             itemKey={row.item_key}
             jobs={row.details.jobs}
             notes={row.details.shared_causes ?? []}
+            showAllClear={showAllClear}
             highlightedCause={highlightedCause}
             onFocusCause={onFocusCause}
           />

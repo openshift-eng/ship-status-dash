@@ -109,15 +109,22 @@ func TestEvaluate(t *testing.T) {
 			wantLast: []*time.Time{at(now), nil},
 		},
 		{
-			name: "meets min_accepted of 2",
+			name: "force-accepted payloads with or without failed jobs meet min_accepted of 2",
 			team: &types.TeamSLOConfig{Team: "TRT", SLOs: []types.NamedSLO{{
 				Name: "accepted-payload-per-day", Source: payloadv1.Source,
 				Workspace: payloadWorkspaceMin(2, "nightly"),
 			}}},
 			items: []types.SLOWorkspaceItem{
-				{Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-3 * time.Hour)},
-				{Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-time.Hour)},
+				{
+					Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-3 * time.Hour),
+					Details: json.RawMessage(`{"payload_url":"https://example.com/payload","controller_verdict":"Rejected","jobs":[{"name":"failed-job","url":"https://example.com/job","state":"failure"}]}`),
+				},
+				{
+					Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Accepted", OccurredAt: now.Add(-time.Hour),
+					Details: json.RawMessage(`{"payload_url":"https://example.com/payload","controller_verdict":"Rejected","jobs":[]}`),
+				},
 				{Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Rejected", OccurredAt: now.Add(-time.Minute)},
+				{Kind: payloadv1.Kind, GroupKey: "nightly", Outcome: "Failed", OccurredAt: now},
 			},
 			wantLen: 1, wantMet: true, wantWindow: "24h", wantMin: 2, wantAccepted: []int{2}, wantStreamMet: []bool{true},
 		},
