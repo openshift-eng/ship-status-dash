@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"ship-status-dash/pkg/telemetry"
 	"ship-status-dash/pkg/types"
 )
 
@@ -29,9 +30,9 @@ func NewGORMSLOWorkspaceRepository(db *gorm.DB) SLOWorkspaceRepository {
 	return &gormSLOWorkspaceRepository{db: db}
 }
 
-func (r *gormSLOWorkspaceRepository) ListByTeam(team string) ([]types.SLOWorkspaceItem, error) {
-	var items []types.SLOWorkspaceItem
-	err := r.db.Preload("Links").Where("team = ?", team).Find(&items).Error
+func (r *gormSLOWorkspaceRepository) ListByTeam(team string) (items []types.SLOWorkspaceItem, err error) {
+	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.SLORead, &err)()
+	err = r.db.Preload("Links").Where("team = ?", team).Find(&items).Error
 	if err != nil {
 		return nil, err
 	}

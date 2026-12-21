@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
 	"sort"
 	"sync"
 	"time"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // Prober is an interface for component probes.
@@ -53,6 +57,7 @@ type ProbeResult struct {
 
 type scheduledProber struct {
 	prober    Prober
+	probeType string
 	frequency time.Duration
 
 	mu     sync.Mutex
@@ -77,24 +82,26 @@ type ProbeOrchestrator struct {
 	frequency    time.Duration
 	reportClient reportSender
 	log          *logrus.Logger
+	metrics      *monitorMetrics
 
 	consecutiveMassFailures int
 }
 
 // probeOutcome carries a probe result with the schedule entry that produced it.
 type probeOutcome struct {
-	result     ProbeResult
-	scheduled  *scheduledProber
-	cycleStart time.Time
+	result    ProbeResult
+	scheduled *scheduledProber
+	elapsed   time.Duration
 }
 
 // NewProbeOrchestrator creates a new ProbeOrchestrator.
-func NewProbeOrchestrator(schedule []scheduledProber, frequency time.Duration, dashboardURL string, componentMonitorName string, authToken string, log *logrus.Logger) *ProbeOrchestrator {
+func NewProbeOrchestrator(schedule []scheduledProber, frequency time.Duration, reportClient reportSender, log *logrus.Logger, metrics *monitorMetrics) *ProbeOrchestrator {
 	return &ProbeOrchestrator{
 		schedule:     schedule,
 		frequency:    frequency,
-		reportClient: NewReportClient(dashboardURL, componentMonitorName, authToken),
+		reportClient: reportClient,
 		log:          log,
+		metrics:      metrics,
 	}
 }
 
@@ -126,27 +133,42 @@ func (o *ProbeOrchestrator) Run(ctx context.Context) {
 
 func (o *ProbeOrchestrator) runOnce(ctx context.Context) {
 	cycleStart := time.Now()
+	cycleOutcome := cycleNoDueProbes
+	if o.metrics != nil {
+		defer func() {
+			o.metrics.cycles.WithLabelValues(cycleOutcome).Inc()
+			o.metrics.cycleDuration.WithLabelValues(cycleOutcome).Observe(time.Since(cycleStart).Seconds())
+			o.metrics.lastCompletion.SetToCurrentTime()
+		}()
+	}
 	due := o.dueProbers(cycleStart)
 	if len(due) == 0 {
 		o.log.Info("No probes due this cycle")
 		return
 	}
 
-	outcomes := o.startProbes(ctx, due, cycleStart)
-	results := o.collectProbeResults(ctx, outcomes, len(due))
+	results := o.runProbes(ctx, due, cycleStart)
+	if ctx.Err() != nil {
+		cycleOutcome = cycleCanceled
+		return
+	}
 
 	if o.isMassFailure(results) {
+		cycleOutcome = cycleSuppressed
 		return
 	}
 
 	mergedResults := mergeStatuses(results)
 	if len(mergedResults) == 0 {
+		cycleOutcome = cycleNoStatuses
 		o.log.Info("No statuses to report this cycle")
 		return
 	}
 	if err := o.reportClient.SendReport(mergedResults); err != nil {
+		cycleOutcome = cycleDeliveryFailed
 		o.log.Errorf("Error sending report: %v", err)
 	} else {
+		cycleOutcome = cycleDelivered
 		o.log.Infof("Report sent successfully")
 	}
 }
@@ -203,8 +225,7 @@ func (o *ProbeOrchestrator) DryRun(ctx context.Context) {
 	for i := range o.schedule {
 		due[i] = &o.schedule[i]
 	}
-	outcomes := o.startProbes(ctx, due, time.Now())
-	results := o.collectProbeResults(ctx, outcomes, len(due))
+	results := o.runProbes(ctx, due, time.Now())
 	mergedResults := mergeStatuses(results)
 	if err := o.reportClient.PrintReport(mergedResults); err != nil {
 		o.log.Errorf("Error outputting report: %v", err)
@@ -222,67 +243,106 @@ func (o *ProbeOrchestrator) dueProbers(now time.Time) []*scheduledProber {
 	return due
 }
 
-func (o *ProbeOrchestrator) startProbes(ctx context.Context, due []*scheduledProber, cycleStart time.Time) <-chan probeOutcome {
+func (o *ProbeOrchestrator) runProbes(ctx context.Context, due []*scheduledProber, cycleStart time.Time) []ProbeResult {
+	probeCtx, cancel := context.WithDeadline(ctx, cycleStart.Add(o.frequency))
+	defer cancel()
+	return o.collectProbeResults(probeCtx, o.startProbes(probeCtx, due), due, cycleStart)
+}
+
+func (o *ProbeOrchestrator) startProbes(ctx context.Context, due []*scheduledProber) <-chan probeOutcome {
 	outcomes := make(chan probeOutcome, len(due))
 	o.log.Infof("Probing %d of %d components...", len(due), len(o.schedule))
-	for _, s := range due {
-		s := s
+	for _, scheduled := range due {
 		go func() {
+			start := time.Now()
 			ch := make(chan ProbeResult, 1)
-			s.prober.Probe(ctx, ch)
-			var r ProbeResult
-			select {
-			case r = <-ch:
-			case <-ctx.Done():
+			scheduled.prober.Probe(ctx, ch)
+			if ctx.Err() != nil {
 				return
 			}
+			result := ProbeResult{ProbeType: scheduled.probeType, Error: errors.New("probe returned no result")}
 			select {
-			case outcomes <- probeOutcome{result: r, scheduled: s, cycleStart: cycleStart}:
-			case <-ctx.Done():
+			case result = <-ch:
+			default:
 			}
+			outcomes <- probeOutcome{result: result, scheduled: scheduled, elapsed: time.Since(start)}
 		}()
 	}
 	return outcomes
 }
 
-func (o *ProbeOrchestrator) collectProbeResults(ctx context.Context, outcomes <-chan probeOutcome, expected int) []ProbeResult {
-	probesCompleted := 0
+func (o *ProbeOrchestrator) collectProbeResults(ctx context.Context, outcomes <-chan probeOutcome, due []*scheduledProber, cycleStart time.Time) []ProbeResult {
 	results := []ProbeResult{}
-	if expected == 0 {
-		return results
+	pending := sets.New(due...)
+	consume := func(outcome probeOutcome) {
+		pending.Delete(outcome.scheduled)
+		result := outcome.result
+		resultLog := o.log.WithFields(logrus.Fields{
+			"component": result.ComponentSlug, "sub_component": result.SubComponentSlug,
+			"status": result.Status, "probe_type": result.ProbeType,
+		})
+		if result.Error != nil {
+			resultLog.Errorf("Error: %v", result.Error)
+		} else {
+			resultLog.Info("Component monitor probe result received")
+			outcome.scheduled.recordSuccess(cycleStart)
+		}
+		o.metrics.observeProbe(outcome.scheduled.probeType, classifyProbe(result), outcome.elapsed)
+		results = append(results, result)
 	}
-	timeout := time.After(o.frequency)
-
-	for probesCompleted < expected {
+	for len(pending) > 0 {
 		select {
 		case outcome := <-outcomes:
-			probeResult := outcome.result
-			resultLog := o.log.WithFields(logrus.Fields{
-				"component":     probeResult.ComponentSlug,
-				"sub_component": probeResult.SubComponentSlug,
-				"status":        probeResult.Status,
-				"probe_type":    probeResult.ProbeType,
-			})
-			if probeResult.Error != nil {
-				resultLog.Errorf("Error: %v", probeResult.Error)
-			} else {
-				resultLog.Info("Component monitor probe result received")
-				if outcome.scheduled != nil {
-					outcome.scheduled.recordSuccess(outcome.cycleStart)
+			consume(outcome)
+		case <-ctx.Done():
+			outcome := outcomeCanceled
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				outcome = outcomeTimeout
+				if o.metrics != nil {
+					o.metrics.collectionTimeouts.Inc()
 				}
 			}
-			results = append(results, probeResult)
-			probesCompleted++
-		case <-ctx.Done():
-			o.log.Warn("Context canceled during probe collection, exiting")
-			return results
-		case <-timeout:
-			o.log.Warnf("Timeout waiting for probe results after %s, restarting probe cycle", o.frequency)
+			o.log.WithError(ctx.Err()).Warn("Probe collection ended before all results were received")
+			for len(pending) > 0 {
+				select {
+				case result := <-outcomes:
+					consume(result)
+				default:
+					for scheduled := range pending {
+						o.metrics.observeProbe(scheduled.probeType, outcome, time.Since(cycleStart))
+					}
+					return results
+				}
+			}
 			return results
 		}
 	}
 
 	return results
+}
+
+func classifyProbe(result ProbeResult) string {
+	if result.Error == nil {
+		if result.Status == types.StatusHealthy {
+			return outcomeHealthy
+		}
+		return outcomeUnhealthy
+	}
+	var timeout net.Error
+	var transportErr *probehttp.TransportError
+	var statusErr *probehttp.StatusError
+	switch {
+	case errors.Is(result.Error, context.Canceled):
+		return outcomeCanceled
+	case errors.Is(result.Error, context.DeadlineExceeded), errors.As(result.Error, &timeout) && timeout.Timeout():
+		return outcomeTimeout
+	case errors.As(result.Error, &statusErr):
+		return outcomeHTTPRejected
+	case errors.As(result.Error, &transportErr):
+		return outcomeTransportError
+	default:
+		return outcomeExecutionError
+	}
 }
 
 func (o *ProbeOrchestrator) waitForNextCycle(ctx context.Context, elapsed time.Duration) bool {

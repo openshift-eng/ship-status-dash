@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 
 	"github.com/sirupsen/logrus"
@@ -224,12 +225,12 @@ func (p *JUnitProber) readLeaseAccount(ctx context.Context, job, buildID string)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return "", false, err
+		return "", false, &probehttp.TransportError{Cause: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return "", false, &httpStatusError{StatusCode: resp.StatusCode, URL: u}
+		return "", false, &probehttp.StatusError{Code: resp.StatusCode, Resource: u}
 	}
 	reader, closeReader, err := decompressedLogReader(resp.Body)
 	if err != nil {

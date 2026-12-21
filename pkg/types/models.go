@@ -335,9 +335,10 @@ func NewReasons(existing, incoming []Reason) []Reason {
 // This is used to track the last time that any status has been reported for a component/sub-component.
 type ComponentReportPing struct {
 	gorm.Model
-	ComponentName    string    `json:"component_name" gorm:"column:component_name;not null;index;uniqueIndex:idx_component_subcomponent"`
-	SubComponentName string    `json:"sub_component_name" gorm:"column:sub_component_name;not null;index;uniqueIndex:idx_component_subcomponent"`
-	Time             time.Time `json:"time" gorm:"column:time;not null;index"`
+	ComponentName    string     `json:"component_name" gorm:"column:component_name;not null;index;uniqueIndex:idx_component_subcomponent"`
+	SubComponentName string     `json:"sub_component_name" gorm:"column:sub_component_name;not null;index;uniqueIndex:idx_component_subcomponent"`
+	Time             time.Time  `json:"time" gorm:"column:time;not null;index"`
+	PersistedAt      *time.Time `json:"-"`
 }
 
 // SlackThread represents a Slack thread associated with an outage in a specific channel.

@@ -26,16 +26,18 @@ type Server struct {
 	corsOrigin    string
 	hmacSecret    []byte
 	httpServer    *http.Server
+	metrics       *dashboardMetrics
 }
 
 // NewServer creates a new Server instance
-func NewServer(configManager *config.Manager[types.DashboardConfig], logger *logrus.Logger, corsOrigin string, hmacSecret []byte, groupCache auth.GroupMembershipProvider, outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, triageNoteRepo repositories.TriageNoteRepository, outageLinkRepo repositories.OutageLinkRepository, sloRepo repositories.SLOWorkspaceRepository) *Server {
+func NewServer(configManager *config.Manager[types.DashboardConfig], logger *logrus.Logger, corsOrigin string, hmacSecret []byte, groupCache auth.GroupMembershipProvider, outageManager outage.OutageManager, pingRepo repositories.ComponentPingRepository, triageNoteRepo repositories.TriageNoteRepository, outageLinkRepo repositories.OutageLinkRepository, sloRepo repositories.SLOWorkspaceRepository, metrics *dashboardMetrics) *Server {
 	return &Server{
 		logger:        logger,
 		configManager: configManager,
-		handlers:      NewHandlers(logger, configManager, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, groupCache),
+		handlers:      NewHandlers(logger, configManager, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, groupCache, metrics),
 		corsOrigin:    corsOrigin,
 		hmacSecret:    hmacSecret,
+		metrics:       metrics,
 	}
 }
 
@@ -279,6 +281,9 @@ func (s *Server) setupRoutes() http.Handler {
 	}
 
 	router := mux.NewRouter()
+	if s.metrics != nil {
+		router.Use(captureRoute)
+	}
 	protectedRouter := router.Name("protected").Subrouter()
 	protectedRouter.Use(func(next http.Handler) http.Handler {
 		return newAuthMiddleware(s.logger, s.hmacSecret, s.configManager, next)
@@ -303,6 +308,9 @@ func (s *Server) setupRoutes() http.Handler {
 		handlers.AllowCredentials(),
 	)(router)
 
+	if s.metrics != nil {
+		corsHandler = s.metrics.instrumentAPI(corsHandler)
+	}
 	handler := s.loggingMiddleware(corsHandler)
 
 	return handler

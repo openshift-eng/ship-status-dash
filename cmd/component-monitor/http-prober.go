@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"ship-status-dash/cmd/component-monitor/internal/probehttp"
 	"ship-status-dash/pkg/types"
 )
 
@@ -78,7 +79,7 @@ func (p *HTTPProber) Probe(ctx context.Context, results chan<- ProbeResult) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		results <- p.formatErrorResult(err)
+		results <- p.formatErrorResult(&probehttp.TransportError{Cause: err})
 		return
 	}
 	defer resp.Body.Close()
@@ -104,7 +105,7 @@ func (p *HTTPProber) Probe(ctx context.Context, results chan<- ProbeResult) {
 
 	resp, err = client.Do(req)
 	if err != nil {
-		results <- p.formatErrorResult(err)
+		results <- p.formatErrorResult(&probehttp.TransportError{Cause: err})
 		return
 	}
 	defer resp.Body.Close()

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
 	"gopkg.in/yaml.v3"
@@ -26,6 +27,7 @@ import (
 	"ship-status-dash/pkg/outage"
 	"ship-status-dash/pkg/repositories"
 	"ship-status-dash/pkg/slo"
+	"ship-status-dash/pkg/telemetry"
 	"ship-status-dash/pkg/types"
 	"ship-status-dash/pkg/utils"
 )
@@ -34,6 +36,7 @@ import (
 type Options struct {
 	ConfigPath                string
 	Port                      string
+	MetricsListenAddress      string
 	DatabaseDSN               string
 	HMACSecretFile            string
 	CORSOrigin                string
@@ -52,6 +55,7 @@ func NewOptions() *Options {
 
 	flag.StringVar(&opts.ConfigPath, "config", "", "Path to config file")
 	flag.StringVar(&opts.Port, "port", "8080", "Port to listen on")
+	flag.StringVar(&opts.MetricsListenAddress, "metrics-listen-address", "", "Private address for Prometheus metrics (empty disables the listener)")
 	flag.StringVar(&opts.DatabaseDSN, "dsn", "", "PostgreSQL DSN connection string")
 	flag.StringVar(&opts.HMACSecretFile, "hmac-secret-file", "", "File containing HMAC secret")
 	flag.StringVar(&opts.CORSOrigin, "cors-origin", "*", "CORS allowed origin")
@@ -133,17 +137,25 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 
 	var errs []error
 
+	cfg.AssignSlugs()
+	componentSlugs := sets.New[string]()
 	for _, component := range cfg.Components {
 		if len(component.Owners) == 0 {
 			errs = append(errs, fmt.Errorf("component must have at least one owner: %s", component.Name))
 		}
-	}
-
-	cfg.AssignSlugs()
-	for _, component := range cfg.Components {
-		for i := range component.Subcomponents {
-			if component.Subcomponents[i].ReportThreshold <= 0 {
-				component.Subcomponents[i].ReportThreshold = types.DefaultReportThreshold
+		if componentSlugs.Has(component.Slug) {
+			errs = append(errs, fmt.Errorf("duplicate component slug %q (component %q)", component.Slug, component.Name))
+		}
+		componentSlugs.Insert(component.Slug)
+		subSlugs := sets.New[string]()
+		for index := range component.Subcomponents {
+			sub := &component.Subcomponents[index]
+			if subSlugs.Has(sub.Slug) {
+				errs = append(errs, fmt.Errorf("duplicate sub-component slug %q in component %q", sub.Slug, component.Name))
+			}
+			subSlugs.Insert(sub.Slug)
+			if sub.ReportThreshold <= 0 {
+				sub.ReportThreshold = types.DefaultReportThreshold
 			}
 		}
 	}
@@ -154,6 +166,12 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 
 	for _, component := range cfg.Components {
 		for _, sub := range component.Subcomponents {
+			if sub.Monitoring != nil {
+				frequency, err := time.ParseDuration(sub.Monitoring.Frequency)
+				if err != nil || frequency <= 0 {
+					errs = append(errs, fmt.Errorf("monitoring.frequency for %s/%s must be a positive duration, got %q", component.Name, sub.Name, sub.Monitoring.Frequency))
+				}
+			}
 			for _, tagName := range sub.Tags {
 				found := false
 				for _, configTag := range cfg.Tags {
@@ -276,6 +294,27 @@ func main() {
 	}
 
 	db := connectDatabase(log, opts.DatabaseDSN)
+	var metrics *dashboardMetrics
+	var registry *prometheus.Registry
+	if opts.MetricsListenAddress != "" {
+		registry = prometheus.NewRegistry()
+		metrics = newDashboardMetrics(registry)
+		sqlDB, err := db.DB()
+		if err != nil {
+			log.WithError(err).Fatal("Failed to get database connection pool")
+		}
+		telemetry.RegisterPool(registry, sqlDB)
+		db = telemetry.WithDatabaseMetrics(db, registry)
+	}
+	pingRepo := repositories.NewGORMComponentPingRepository(db)
+	if registry != nil {
+		freshness := newReportFreshness(configManager.Get, pingRepo.ListPersistedReportPings)
+		registry.MustRegister(freshness)
+		if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
+			log.WithError(err).Fatal("Failed to start private metrics listener")
+		}
+		go freshness.run(ctx, log)
+	}
 	hmacSecret := getHMACSecret(log, opts.HMACSecretFile)
 	groupCache := loadGroupMembership(log, configManager.Get(), opts.KubeconfigPath)
 
@@ -316,11 +355,10 @@ func main() {
 		}
 	})
 
-	pingRepo := repositories.NewGORMComponentPingRepository(db)
 	triageNoteRepo := repositories.NewGORMTriageNoteRepository(db)
 	outageLinkRepo := repositories.NewGORMOutageLinkRepository(db)
 	sloRepo := repositories.NewGORMSLOWorkspaceRepository(db)
-	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo)
+	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, metrics)
 
 	absentReportChecker := NewAbsentMonitoredComponentReportChecker(configManager, outageManager, pingRepo, opts.AbsentReportCheckInterval, log)
 	go absentReportChecker.Start(ctx)

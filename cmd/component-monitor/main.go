@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	promclientv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 	apimachineryerrors "k8s.io/apimachinery/pkg/util/errors"
@@ -20,6 +22,7 @@ import (
 
 	"ship-status-dash/cmd/component-monitor/junit"
 	"ship-status-dash/pkg/config"
+	"ship-status-dash/pkg/telemetry"
 	"ship-status-dash/pkg/types"
 	"ship-status-dash/pkg/utils"
 )
@@ -38,6 +41,7 @@ type Options struct {
 	ValidateOnly             bool
 	ConfigUpdatePollInterval time.Duration
 	HealthPort               int
+	MetricsListenAddress     string
 	LogLevel                 string
 }
 
@@ -54,6 +58,7 @@ func NewOptions() *Options {
 	flag.BoolVar(&opts.ValidateOnly, "validate-only", false, "Validate config and exit without starting the monitor")
 	flag.DurationVar(&opts.ConfigUpdatePollInterval, "config-update-poll-interval", config.DefaultPollInterval, "Interval for polling config file for changes")
 	flag.IntVar(&opts.HealthPort, "health-port", 8080, "Port for the health/readiness HTTP endpoint")
+	flag.StringVar(&opts.MetricsListenAddress, "metrics-listen-address", "", "Private address for Prometheus metrics (empty disables the listener)")
 	flag.StringVar(&opts.LogLevel, "log-level", "info", "Log level (trace, debug, info, warn, error, fatal, panic)")
 	flag.Parse()
 
@@ -333,8 +338,8 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 		if err != nil {
 			componentLogger.WithField("error", err).Fatal("Failed to resolve probe frequency")
 		}
-		add := func(p Prober) {
-			schedule = append(schedule, scheduledProber{prober: p, frequency: freq})
+		add := func(probeType string, p Prober) {
+			schedule = append(schedule, scheduledProber{prober: p, probeType: probeType, frequency: freq})
 		}
 		componentLogger.Info("Configuring component monitor probe")
 		if component.HTTPMonitor != nil {
@@ -344,18 +349,18 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 			}
 			prober := NewHTTPProber(component.ComponentSlug, component.SubComponentSlug, component.HTTPMonitor.URL, component.HTTPMonitor.Code, retryAfter, component.HTTPMonitor.Severity)
 			componentLogger.Info("Added HTTP prober for component")
-			add(prober)
+			add(ProbeTypeHTTP, prober)
 		}
 		if component.PrometheusMonitor != nil {
 			locationKey := getPrometheusLocationKey(component.PrometheusMonitor.PrometheusLocation)
 			prometheusProber := NewPrometheusProber(component.ComponentSlug, component.SubComponentSlug, prometheusClients[locationKey], component.PrometheusMonitor.Queries)
 			componentLogger.Info("Added Prometheus prober for component")
-			add(prometheusProber)
+			add(ProbeTypePrometheus, prometheusProber)
 		}
 		if component.SystemdMonitor != nil {
 			systemdProber := NewSystemdProber(component.ComponentSlug, component.SubComponentSlug, component.SystemdMonitor.Unit, component.SystemdMonitor.Severity)
 			componentLogger.Info("Added systemd prober for component")
-			add(systemdProber)
+			add(ProbeTypeSystemd, systemdProber)
 		}
 		if component.JUnitMonitor != nil {
 			var maxAge time.Duration
@@ -408,7 +413,7 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 			}
 			prober := junit.NewJUnitProber(component.ComponentSlug, component.SubComponentSlug, component.JUnitMonitor.GCSBucket, jobNames, maxAge, component.JUnitMonitor.Severity, junitSt, &http.Client{Timeout: 30 * time.Second})
 			componentLogger.Info("Added JUnit prober for component")
-			add(junitProber{prober: prober})
+			add(ProbeTypeJUnit, junitProber{prober: prober})
 		}
 		if component.JiraMonitor != nil {
 			jiraProber := NewJiraProber(
@@ -420,13 +425,13 @@ func createProbers(components []types.MonitoringComponent, instanceFrequency tim
 				&http.Client{Timeout: 30 * time.Second},
 			)
 			componentLogger.Info("Added Jira prober for component")
-			add(jiraProber)
+			add(ProbeTypeJira, jiraProber)
 		}
 	}
 	return schedule
 }
 
-func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfigDir, dashboardURL, componentMonitorName, reportAuthToken string, log *logrus.Logger, parentCtx context.Context) (context.CancelFunc, error) {
+func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfigDir, dashboardURL, componentMonitorName, reportAuthToken string, log *logrus.Logger, parentCtx context.Context, metrics *monitorMetrics, stopPrevious func()) (func(), error) {
 	frequency, err := time.ParseDuration(config.Frequency)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse frequency: %w", err)
@@ -442,11 +447,26 @@ func startOrchestratorWithConfig(config *types.ComponentMonitorConfig, kubeconfi
 		return nil, fmt.Errorf("no probers configured")
 	}
 
+	if stopPrevious != nil {
+		log.Info("Stopping current orchestrator before starting replacement")
+		stopPrevious()
+	}
 	orchestratorCtx, orchestratorCancel := context.WithCancel(parentCtx)
-	orchestrator := NewProbeOrchestrator(schedule, frequency, dashboardURL, componentMonitorName, reportAuthToken, log)
-	go orchestrator.Run(orchestratorCtx)
+	client := NewReportClient(dashboardURL, componentMonitorName, reportAuthToken, metrics)
+	orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, metrics)
+	if metrics != nil {
+		metrics.cycleCadence.Set(frequency.Seconds())
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		orchestrator.Run(orchestratorCtx)
+	}()
 
-	return orchestratorCancel, nil
+	return func() {
+		orchestratorCancel()
+		<-done
+	}, nil
 }
 
 func main() {
@@ -516,7 +536,8 @@ func main() {
 			log.Warn("No probers configured, exiting")
 			return
 		}
-		orchestrator := NewProbeOrchestrator(schedule, frequency, opts.DashboardURL, opts.Name, "", log)
+		client := NewReportClient(opts.DashboardURL, opts.Name, "", nil)
+		orchestrator := NewProbeOrchestrator(schedule, frequency, client, log, nil)
 		orchestrator.DryRun(ctx)
 		return
 	}
@@ -530,11 +551,24 @@ func main() {
 	}
 	reportAuthToken := strings.TrimSpace(string(tokenBytes))
 
-	orchestratorCancel, err := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx)
+	var metrics *monitorMetrics
+	if opts.MetricsListenAddress != "" {
+		registry := prometheus.NewRegistry()
+		metrics = newMonitorMetrics(registry)
+		if err := telemetry.Serve(ctx, opts.MetricsListenAddress, registry, log); err != nil {
+			log.WithError(err).Fatal("Failed to start private metrics listener")
+		}
+	}
+	stopOrchestrator, err := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics, nil)
 	if err != nil {
 		log.WithField("error", err).Fatal("Failed to start orchestrator")
 	}
-	defer orchestratorCancel()
+	var orchestratorMu sync.Mutex
+	defer func() {
+		orchestratorMu.Lock()
+		defer orchestratorMu.Unlock()
+		stopOrchestrator()
+	}()
 
 	healthMux := http.NewServeMux()
 	healthMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -552,20 +586,18 @@ func main() {
 	}()
 
 	// If the monitoring config changes, we need to stop the current orchestrator and start a new one with the new config
-	startOrchestrator := func() {
-		newCancel, startErr := startOrchestratorWithConfig(configManager.Get(), opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx)
+	configManager.OnUpdate(func(newConfig *types.ComponentMonitorConfig) {
+		orchestratorMu.Lock()
+		defer orchestratorMu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		newStop, startErr := startOrchestratorWithConfig(newConfig, opts.KubeconfigDir, opts.DashboardURL, opts.Name, reportAuthToken, log, ctx, metrics, stopOrchestrator)
 		if startErr != nil {
 			log.WithField("error", startErr).Error("Failed to start orchestrator with updated monitoringConfig, keeping existing orchestrator")
 			return
 		}
-
-		log.Info("Stopping current orchestrator and starting new one with updated monitoringConfig")
-		orchestratorCancel()
-		orchestratorCancel = newCancel
-	}
-
-	configManager.OnUpdate(func(newConfig *types.ComponentMonitorConfig) {
-		startOrchestrator()
+		stopOrchestrator = newStop
 	})
 
 	<-ctx.Done()
