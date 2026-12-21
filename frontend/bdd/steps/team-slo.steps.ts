@@ -29,6 +29,8 @@ import { TeamSLOPage } from '../pages/TeamSLOPage'
 
 const { Given, When, Then } = createBdd()
 const VIEWPORT_HEIGHT = 844
+const FAILURE_TINT = 'rgb(239, 83, 80)'
+const SUCCESS_TINT = 'rgb(76, 175, 80)'
 
 let savedBodies: Array<{
   details?: {
@@ -100,7 +102,7 @@ Then(
   async ({ page }, key, phase) => {
     const row = payloadRow(page, key)
     await expect(row.getByText(phase, { exact: true })).toBeVisible()
-    await expectOutcomeTint(row, 'rgb(239, 83, 80)')
+    await expectOutcomeTint(row, FAILURE_TINT)
   },
 )
 
@@ -116,7 +118,7 @@ Then(
     const row = payloadRow(page, key)
     await expect(row.getByText('Accepted', { exact: true })).toBeVisible()
     await expect(row.getByText(mockForceAcceptReason)).toBeVisible()
-    await expectOutcomeTint(row, 'rgb(76, 175, 80)')
+    await expectOutcomeTint(row, SUCCESS_TINT)
   },
 )
 
@@ -143,7 +145,7 @@ Then(
   'the stream with the latest Failed outcome has failure styling and still shows SLO met',
   async ({ page }) => {
     const stream = page.locator('[id="stream-5.1.0-0.nightly"]')
-    await expectOutcomeTint(stream, 'rgb(239, 83, 80)')
+    await expectOutcomeTint(stream, FAILURE_TINT)
     await expect(stream.getByText('SLO met', { exact: true })).toBeVisible()
   },
 )

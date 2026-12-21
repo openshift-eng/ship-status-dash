@@ -526,7 +526,7 @@ export const mockTRTTeamSLO: TeamSLO = {
 
 export const mockForceAcceptReason = 'Force-accepted: the blocking failure was a known flake.'
 
-const acceptedWithoutJobs: SLOItem = {
+const completedWithoutJobs: SLOItem = {
   ...mockTRTPayloadItem,
   id: 10,
   item_key: 'accepted-empty',
@@ -545,7 +545,7 @@ export const mockTRTCompletedOutcomesTeamSLO: TeamSLO = {
       window: '24h',
       min_accepted: 1,
       recent_payloads: 5,
-      streams: [{ release_controller: 'amd64', name: acceptedWithoutJobs.group_key }],
+      streams: [{ release_controller: 'amd64', name: completedWithoutJobs.group_key }],
     },
   },
   evaluations: [
@@ -557,7 +557,7 @@ export const mockTRTCompletedOutcomesTeamSLO: TeamSLO = {
         target: { min_accepted: 1 },
         streams: [
           {
-            key: acceptedWithoutJobs.group_key,
+            key: completedWithoutJobs.group_key,
             release_controller: 'amd64',
             accepted: 3,
             met: true,
@@ -568,14 +568,14 @@ export const mockTRTCompletedOutcomesTeamSLO: TeamSLO = {
     },
   ],
   items: [
-    acceptedWithoutJobs,
+    completedWithoutJobs,
     {
-      ...acceptedWithoutJobs,
+      ...completedWithoutJobs,
       id: 11,
       item_key: 'force-accepted-with-jobs',
       notes: mockForceAcceptReason,
       details: {
-        ...acceptedWithoutJobs.details,
+        ...completedWithoutJobs.details,
         controller_verdict: 'Rejected',
         jobs: [
           {
@@ -587,13 +587,13 @@ export const mockTRTCompletedOutcomesTeamSLO: TeamSLO = {
       },
     },
     {
-      ...acceptedWithoutJobs,
+      ...completedWithoutJobs,
       id: 12,
       item_key: 'force-accepted-empty',
       notes: mockForceAcceptReason,
     },
-    { ...acceptedWithoutJobs, id: 13, item_key: 'rejected-empty', outcome: 'Rejected' },
-    { ...acceptedWithoutJobs, id: 14, item_key: 'failed-empty', outcome: 'Failed' },
+    { ...completedWithoutJobs, id: 13, item_key: 'rejected-empty', outcome: 'Rejected' },
+    { ...completedWithoutJobs, id: 14, item_key: 'failed-empty', outcome: 'Failed' },
   ],
 }
 
