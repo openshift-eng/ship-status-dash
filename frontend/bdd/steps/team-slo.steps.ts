@@ -9,12 +9,14 @@ import {
   setupApiMocks,
 } from '../fixtures/apiMocks'
 import {
+  mockForceAcceptReason,
   mockLongUnbrokenJobFailure,
   mockLongUnbrokenJobName,
   mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
   mockLongUnbrokenStreamName,
   mockTRTAwaitingAnalysisTeamSLO,
+  mockTRTCompletedOutcomesTeamSLO,
   mockTRTPayloadItem,
   mockTRTPendingTeamSLO,
   mockTRTQualifierStatesItem,
@@ -27,6 +29,8 @@ import { TeamSLOPage } from '../pages/TeamSLOPage'
 
 const { Given, When, Then } = createBdd()
 const VIEWPORT_HEIGHT = 844
+const FAILURE_TINT = 'rgb(239, 83, 80)'
+const SUCCESS_TINT = 'rgb(76, 175, 80)'
 
 let savedBodies: Array<{
   details?: {
@@ -79,6 +83,72 @@ When('I open the TRT team SLO page with Markdown note examples', async ({ page }
   await teamPage.goto('TRT')
   await teamPage.heading('TRT').waitFor()
 })
+
+When('I open the TRT team SLO page with completed payload outcomes', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await installTRTSLOMocks(page, mockTRTCompletedOutcomesTeamSLO)
+  await new TeamSLOPage(page).goto('TRT')
+})
+
+const expectOutcomeTint = async (locator: Locator, color: string) => {
+  await expect(locator).toBeVisible()
+  expect(await locator.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(
+    color,
+  )
+}
+
+Then(
+  'the {string} payload shows a {string} phase with failure styling',
+  async ({ page }, key, phase) => {
+    const row = payloadRow(page, key)
+    await expect(row.getByText(phase, { exact: true })).toBeVisible()
+    await expectOutcomeTint(row, FAILURE_TINT)
+  },
+)
+
+Then('the {string} payload shows a neutral empty jobs panel', async ({ page }, key) => {
+  const row = payloadRow(page, key)
+  await expect(row.getByText('No job results recorded')).toBeVisible()
+  await expect(row.getByTestId('CheckCircleIcon')).toHaveCount(0)
+})
+
+Then(
+  'the {string} payload shows an Accepted phase and the override reason',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    await expect(row.getByText('Accepted', { exact: true })).toBeVisible()
+    await expect(row.getByText(mockForceAcceptReason)).toBeVisible()
+    await expectOutcomeTint(row, SUCCESS_TINT)
+  },
+)
+
+Then(
+  'the {string} payload shows the retained failed job without an all-clear check',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    await expect(row.getByRole('button', { name: 'Failed blocking jobs' })).toBeVisible()
+    await expect(row.getByRole('link', { name: 'retained-failed-job' })).toBeVisible()
+    await expect(row.getByTestId('CheckCircleIcon')).toHaveCount(0)
+  },
+)
+
+Then(
+  'the {string} payload shows an Accepted phase and an all-clear check',
+  async ({ page }, key) => {
+    const row = payloadRow(page, key)
+    await expect(row.getByText('Accepted', { exact: true })).toBeVisible()
+    await expect(row.getByTestId('CheckCircleIcon')).toBeVisible()
+  },
+)
+
+Then(
+  'the stream with the latest Failed outcome has failure styling and still shows SLO met',
+  async ({ page }) => {
+    const stream = page.locator('[id="stream-5.1.0-0.nightly"]')
+    await expectOutcomeTint(stream, FAILURE_TINT)
+    await expect(stream.getByText('SLO met', { exact: true })).toBeVisible()
+  },
+)
 
 When('I open the TRT team SLO page with pending payloads', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-09-25T12:16:00Z'))

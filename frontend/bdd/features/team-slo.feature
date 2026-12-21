@@ -79,6 +79,20 @@ Feature: Team SLO workspace
     And the "nightly-states" payload should show qualifier "sign" as "Accepted"
     And the "nightly-states" payload should show qualifier "gate" as "Rejected"
 
+  Scenario: Completed payload outcomes are displayed independently of recorded job failures
+    Given I am not logged in
+    When I open the TRT team SLO page with completed payload outcomes
+    Then the "failed-empty" payload shows a "Failed" phase with failure styling
+    And the "failed-empty" payload shows a neutral empty jobs panel
+    And the "rejected-empty" payload shows a "Rejected" phase with failure styling
+    And the "rejected-empty" payload shows a neutral empty jobs panel
+    And the "force-accepted-with-jobs" payload shows an Accepted phase and the override reason
+    And the "force-accepted-with-jobs" payload shows the retained failed job without an all-clear check
+    And the "force-accepted-empty" payload shows an Accepted phase and the override reason
+    And the "force-accepted-empty" payload shows a neutral empty jobs panel
+    And the "accepted-empty" payload shows an Accepted phase and an all-clear check
+    And the stream with the latest Failed outcome has failure styling and still shows SLO met
+
   Scenario: Pending payloads appear above completed history without analysis or a health verdict
     Given I am logged in as a TRT SLO owner
     When I open the TRT team SLO page with pending payloads
