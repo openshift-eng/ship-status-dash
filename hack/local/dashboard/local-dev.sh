@@ -102,9 +102,9 @@ if ! go run ./cmd/migrate --dsn "$DSN"; then
   exit 1
 fi
 
-echo "Seeding TRT SLO payloads..."
+echo "Seeding sample SLO payloads..."
 if ! go run ./cmd/seed-slo --dsn "$DSN" --config hack/local/dashboard/config.yaml; then
-  echo "Error: TRT SLO seed failed"
+  echo "Error: SLO seed failed"
   exit 1
 fi
 

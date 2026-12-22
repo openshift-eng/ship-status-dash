@@ -171,9 +171,12 @@ func TestCheckedInDashboardConfigsListSLOComponents(t *testing.T) {
 	known := func(kind string, version int) bool {
 		return kind == "payload_streams" && version == 1
 	}
-	for _, path := range []string{
-		"../../hack/local/dashboard/config.yaml",
-		"../../test/e2e/scripts/dashboard-config.yaml",
+	for path, teams := range map[string]map[string][]string{
+		"../../hack/local/dashboard/config.yaml": {
+			"TRT":           {"trt-incidents"},
+			"Patch Manager": {},
+		},
+		"../../test/e2e/scripts/dashboard-config.yaml": {"TRT": {"trt-incidents"}},
 	} {
 		t.Run(path, func(t *testing.T) {
 			raw, err := os.ReadFile(path)
@@ -182,10 +185,7 @@ func TestCheckedInDashboardConfigsListSLOComponents(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal(raw, &cfg))
 			cfg.AssignSlugs()
 			require.NoError(t, cfg.ValidateTeamSLOs(known, nil))
-			require.Len(t, cfg.TeamSLOs, 1)
-			assert.Equal(t, []string{"trt-incidents"}, cfg.TeamSLOs[0].SLOComponents)
-			require.NotNil(t, cfg.TeamSLOs[0].Workspace())
-			assert.NotEmpty(t, cfg.TeamSLOs[0].Workspace().Spec)
+			require.Len(t, cfg.TeamSLOs, len(teams))
 
 			encoded, err := yaml.Marshal(&cfg)
 			require.NoError(t, err)
@@ -193,8 +193,17 @@ func TestCheckedInDashboardConfigsListSLOComponents(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal(encoded, &again))
 			again.AssignSlugs()
 			require.NoError(t, again.ValidateTeamSLOs(known, nil))
-			require.NotNil(t, again.TeamSLOs[0].Workspace())
-			assert.JSONEq(t, string(cfg.TeamSLOs[0].Workspace().Spec), string(again.TeamSLOs[0].Workspace().Spec))
+			for name, components := range teams {
+				team, reloaded := cfg.TeamSLOByTeam(name), again.TeamSLOByTeam(name)
+				require.NotNil(t, team, name)
+				require.NotNil(t, reloaded, name)
+				assert.ElementsMatch(t, components, team.SLOComponents, name)
+				assert.ElementsMatch(t, components, reloaded.SLOComponents, name)
+				require.NotNil(t, team.Workspace(), name)
+				require.NotNil(t, reloaded.Workspace(), name)
+				assert.NotEmpty(t, team.Workspace().Spec, name)
+				assert.JSONEq(t, string(team.Workspace().Spec), string(reloaded.Workspace().Spec), name)
+			}
 		})
 	}
 }

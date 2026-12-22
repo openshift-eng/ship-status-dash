@@ -45,6 +45,8 @@ Application metrics use the prefixes `ship_status_dashboard_` (including databas
 
 The dashboard reads component definitions and settings from a YAML config file (synced from openshift/release via git-sync in production). This includes component owners, monitoring config, and `trusted_delegators` for delegated write authorization. Set `exclude_from_main_outage_well: true` on a sub-component to keep it out of the home-page In Outage well and the ship-logo fire indicator. `team_slos` defines per-team SLO objectives. See [API_ENDPOINTS.md](API_ENDPOINTS.md) for endpoint details.
 
+Payload SLOs can opt into Slack notifications with `team_slos[].slos[].slack_notifications`. Set `channel` and a positive `cadence` (such as `24h`), and optionally set `reminder_message` and `breach_message`. Breaches use the existing `workspace.min_accepted` and `workspace.window` settings, including per-stream overrides. The dashboard must have `SLACK_BOT_TOKEN` and `--slack-base-url` set to deliver notifications. See [Slack integration](cmd/dashboard/README.md#slack-integration) for scheduling and an example.
+
 Each configured `monitoring` block must set `frequency` to a positive Go duration such as `30s` or `5m`. The dashboard rejects invalid cadences at startup and on config reload.
 
 Component names must produce unique slugs across the dashboard. Sub-component names must produce unique slugs within their parent component.

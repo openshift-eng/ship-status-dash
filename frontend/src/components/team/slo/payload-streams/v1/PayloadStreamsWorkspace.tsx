@@ -18,12 +18,7 @@ import { getStatusTintStyles } from '../../../../../utils/styles'
 import MarkdownRenderer from '../../../../MarkdownRenderer'
 import { controllerDomId, finishedLabel, linkLabel, startedLabel, streamDomId } from '../../format'
 
-import {
-  groupStreamsByController,
-  streamTooltip,
-  trtPayloadResult,
-  trtPayloadSettings,
-} from './result'
+import { groupStreamsByController, streamTooltip, payloadResult, payloadSettings } from './result'
 import UpsertPayloadItemDialog from './UpsertPayloadItemDialog'
 
 const OUTCOME_PENDING = 'Pending'
@@ -845,8 +840,8 @@ const PayloadStreamsWorkspace = ({
     setEditing(row)
     setDialogOpen(true)
   }
-  const settings = trtPayloadSettings(workspace)
-  const result = trtPayloadResult(evaluations[0])
+  const settings = payloadSettings(workspace)
+  const result = payloadResult(evaluations[0])
   if (!settings) {
     return null
   }

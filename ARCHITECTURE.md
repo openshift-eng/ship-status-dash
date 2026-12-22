@@ -25,6 +25,7 @@ flowchart TB
         ReportProc["ComponentMonitorReportProcessor"]
         AbsentChecker["AbsentReportChecker"]
         TRTPayloadPruner["TRTPayloadPruner"]
+        SLONotifier["Payload SLO notifications"]
         OutageMgr["DBOutageManager"]
         ConfigMgr["Config manager"]
         GroupCache["Group membership cache"]
@@ -67,6 +68,8 @@ flowchart TB
     API --> SPA
     AbsentChecker --> OutageMgr
     TRTPayloadPruner --> PG
+    SLONotifier -->|workspace items| PG
+    SLONotifier -->|schedule and thresholds| ConfigMgr
     OutageMgr --> PG
     ReportProc --> PG
     ConfigMgr --> ReleaseGit
@@ -84,6 +87,7 @@ flowchart TB
     ReportClient -->|POST /api/component-monitor/report| ProtectedHost
     MonConfig --> Monitor
     OutageMgr --> Slack
+    SLONotifier --> Slack
     Operator --> Slack
 ```
 

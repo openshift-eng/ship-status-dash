@@ -9,8 +9,8 @@ import { getStatusTintStyles } from '../../../utils/styles'
 import { StatusChip } from '../../StatusColors'
 
 import { streamDomId, subComponentPath } from './format'
+import { payloadResult, streamTooltip } from './payload-streams/v1/result'
 import SLOOutageCard from './SLOOutageCard'
-import { streamTooltip, trtPayloadResult } from './trt/v1/result'
 
 const Section = styled(Box)(({ theme }) => ({
   marginBottom: theme.spacing(5),
@@ -162,7 +162,7 @@ interface TeamSummaryWellProps {
 const TeamSummaryWell = ({ team, evaluation, components }: TeamSummaryWellProps) => {
   const navigate = useNavigate()
   const status = sloStatus(evaluation?.met)
-  const result = trtPayloadResult(evaluation)
+  const result = payloadResult(evaluation)
   const missedCount = result ? result.streams.filter((stream) => !stream.met).length : 0
   const open = () => navigate(`/team/${encodeURIComponent(team)}#slo`)
 

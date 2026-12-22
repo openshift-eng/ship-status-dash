@@ -102,3 +102,19 @@ The dashboard supports Slack integration for outage reporting. When enabled, the
 ### Configuration
 
 Slack integration is enabled by setting the `SLACK_BOT_TOKEN` environment variable with a valid Slack bot token. The dashboard also requires the `--slack-base-url` flag to be set, which is used to construct links in Slack messages.
+
+### Payload SLO Notifications
+
+To opt an existing `payload_acceptance` SLO with a `payload_streams` v1 workspace into Slack notifications, add this block alongside its `workspace` configuration:
+
+```yaml
+slack_notifications:
+  channel: "C0123456789"
+  cadence: 24h
+  reminder_message: "Review Patch Manager payloads"
+  breach_message: "Patch Manager payload SLO missed"
+```
+
+Use the destination Slack channel ID and a positive Go duration. Both message fields are optional prefixes; the dashboard appends links and, for breach alerts, the stream and observed acceptance against its configured threshold and window. The bot must have permission to post in the destination channel.
+
+The first report is due one cadence after startup or enabling notifications. Each report posts the reminder regardless of evaluation availability, then a separate alert for each stream that misses its objective. A continued miss alerts again at the next scheduled report. A passing stream or an unavailable evaluation does not alert. A successful config reload updates the notification settings; changing the cadence restarts that SLO's schedule. Omitting the block disables notifications for the SLO without affecting outage reporting.

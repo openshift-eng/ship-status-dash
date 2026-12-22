@@ -1,7 +1,7 @@
 import type { SLOEvaluation, SLOWorkspace } from '../../../../../types'
 import { formatAge } from '../../format'
 
-export interface TRTPayloadStream {
+export interface PayloadStream {
   release_controller: string
   release_controller_url?: string
   name: string
@@ -9,14 +9,14 @@ export interface TRTPayloadStream {
   min_accepted?: number
 }
 
-export interface TRTPayloadSettings {
+export interface PayloadSettings {
   window: string
   min_accepted: number
   recent_payloads: number
-  streams: TRTPayloadStream[]
+  streams: PayloadStream[]
 }
 
-export interface TRTPayloadStreamEval {
+export interface PayloadStreamEval {
   key: string
   release_controller: string
   release_controller_url?: string
@@ -27,10 +27,10 @@ export interface TRTPayloadStreamEval {
   target?: { min_accepted: number }
 }
 
-export interface TRTPayloadResult {
+export interface PayloadResult {
   window: string
   target: { min_accepted: number }
-  streams: TRTPayloadStreamEval[]
+  streams: PayloadStreamEval[]
 }
 
 interface Controllered {
@@ -38,7 +38,7 @@ interface Controllered {
   release_controller_url?: string
 }
 
-export interface ControllerGroup<T extends Controllered = TRTPayloadStreamEval> {
+export interface ControllerGroup<T extends Controllered = PayloadStreamEval> {
   controller: string
   url?: string
   streams: T[]
@@ -76,18 +76,18 @@ export const streamTooltip = (
   return `Last accepted ${formatAge(stream.last_accepted_at)} ago; expected every ${windowHours}h`
 }
 
-export const trtPayloadSettings = (workspace: SLOWorkspace): TRTPayloadSettings | undefined => {
+export const payloadSettings = (workspace: SLOWorkspace): PayloadSettings | undefined => {
   if (workspace.kind !== 'payload_streams' || workspace.schema_version !== 1 || !workspace.spec) {
     return undefined
   }
-  return workspace.spec as TRTPayloadSettings
+  return workspace.spec as PayloadSettings
 }
 
-export const trtPayloadResult = (evaluation?: SLOEvaluation): TRTPayloadResult | undefined => {
+export const payloadResult = (evaluation?: SLOEvaluation): PayloadResult | undefined => {
   if (!evaluation || evaluation.source !== 'payload_acceptance' || !evaluation.result) {
     return undefined
   }
-  return evaluation.result as TRTPayloadResult
+  return evaluation.result as PayloadResult
 }
 
 export const parseHours = (duration: string): number => {
@@ -102,7 +102,7 @@ export const parseHours = (duration: string): number => {
   return hours
 }
 
-export const worstMiss = (result: TRTPayloadResult): TRTPayloadStreamEval | undefined => {
+export const worstMiss = (result: PayloadResult): PayloadStreamEval | undefined => {
   const missed = result.streams.filter((stream) => !stream.met)
   if (missed.length === 0) {
     return undefined

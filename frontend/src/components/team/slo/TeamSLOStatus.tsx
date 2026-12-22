@@ -6,9 +6,9 @@ import { controllerDomId, formatAge, streamDomId } from './format'
 import {
   groupStreamsByController,
   streamTooltip,
-  trtPayloadResult,
+  payloadResult,
   worstMiss,
-} from './trt/v1/result'
+} from './payload-streams/v1/result'
 
 const Section = styled(Box)(({ theme }) => ({
   backgroundColor: theme.palette.background.paper,
@@ -114,7 +114,7 @@ const TeamSLOStatus = ({ team, evaluations, sloComponents }: TeamSLOStatusProps)
     <Section id="slo">
       <SectionTitle>{team} SLOs</SectionTitle>
       {evaluations.map((evaluation) => {
-        const result = trtPayloadResult(evaluation)
+        const result = payloadResult(evaluation)
         const streamEvals = result ? result.streams : []
         const metCount = streamEvals.filter((stream) => stream.met).length
         const miss = result ? worstMiss(result) : undefined

@@ -21,6 +21,43 @@ Feature: Team SLO workspace
     And I should see an Edit button for "nightly-rejected"
     And I should see an Edit button for "nightly-states"
 
+  Scenario Outline: Both teams share the renderer and deep links with team-scoped edit rights
+    Given both payload workspaces are available to a "<owner>" editor
+    When I open the main dashboard
+    And I follow the home stream chip for "<ownedStream>"
+    Then the "<owner>" SLO shows "<ownedPayload>" in the linked "<ownedStream>" stream and not "<otherPayload>"
+    And I should see the "Add payload" button
+    And I should see an Edit button for "<ownedPayload>"
+    When I open the main dashboard
+    And I follow the home stream chip for "<otherStream>"
+    Then the "<otherTeam>" SLO shows "<otherPayload>" in the linked "<otherStream>" stream and not "<ownedPayload>"
+    And I should not see the "Add payload" button
+    And I should not see the "Edit" button
+
+    Examples:
+      | owner         | ownedStream     | ownedPayload     | otherTeam     | otherStream     | otherPayload     |
+      | TRT           | 5.1.0-0.nightly | nightly-rejected | Patch Manager | 4.20.0-0.patch  | patch-rejected   |
+      | Patch Manager | 4.20.0-0.patch  | patch-rejected   | TRT           | 5.1.0-0.nightly | nightly-rejected |
+
+  Scenario: A logged-out viewer sees Patch Manager's payloads but cannot edit them
+    Given both payload workspaces are available to a "neither team" editor
+    When I open the main dashboard
+    And I follow the home stream chip for "4.20.0-0.patch"
+    Then the "Patch Manager" SLO shows "patch-rejected" in the linked "4.20.0-0.patch" stream and not "nightly-rejected"
+    And I should not see the "Add payload" button
+    And I should not see the "Edit" button
+
+  Scenario Outline: Unsupported workspace contracts retain the fallback
+    Given I am logged in as a TRT SLO owner
+    When I open a team SLO with workspace "<kind>" version <version>
+    Then I should see "Unsupported SLO workspace"
+    And I should not see the "Add payload" button
+
+    Examples:
+      | kind            | version |
+      | payload_streams | 2       |
+      | unknown         | 1       |
+
   Scenario: Component owner does not see SLO edit controls
     Given I am logged in as an admin for "Prow"
     When I open the TRT team SLO page

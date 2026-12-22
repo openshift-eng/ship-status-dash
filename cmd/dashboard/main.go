@@ -64,7 +64,7 @@ func NewOptions() *Options {
 	flag.DurationVar(&opts.TRTPayloadPruneInterval, "trt-payload-prune-interval", 30*time.Minute, "Interval for deleting TRT payload items outside retention")
 	flag.DurationVar(&opts.ConfigUpdatePollInterval, "config-update-poll-interval", config.DefaultPollInterval, "Interval for polling config file for changes")
 	flag.BoolVar(&opts.ValidateOnly, "validate-only", false, "Validate config and exit without starting the server")
-	flag.StringVar(&opts.SlackBaseURL, "slack-base-url", "", "Base URL for building outage links in Slack messages. Required if slack reporting is enabled.")
+	flag.StringVar(&opts.SlackBaseURL, "slack-base-url", "", "Dashboard base URL for links in Slack messages. Required if Slack reporting is enabled.")
 	flag.StringVar(&opts.SlackWorkspaceURL, "slack-workspace-url", "https://rhsandbox.slack.com/", "Slack workspace URL for constructing thread links. Required if slack reporting is enabled.")
 	flag.Parse()
 
@@ -161,6 +161,9 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 	}
 
 	if err := cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings); err != nil {
+		errs = append(errs, err)
+	}
+	if err := slo.ValidateSlackNotifications(&cfg); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -358,6 +361,9 @@ func main() {
 	triageNoteRepo := repositories.NewGORMTriageNoteRepository(db)
 	outageLinkRepo := repositories.NewGORMOutageLinkRepository(db)
 	sloRepo := repositories.NewGORMSLOWorkspaceRepository(db)
+	if slackClient != nil {
+		go runSLONotifications(ctx, configManager, sloRepo.ListByTeam, slackClient, opts.SlackBaseURL, log)
+	}
 	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, metrics)
 
 	absentReportChecker := NewAbsentMonitoredComponentReportChecker(configManager, outageManager, pingRepo, opts.AbsentReportCheckInterval, log)

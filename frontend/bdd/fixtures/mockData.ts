@@ -524,6 +524,45 @@ export const mockTRTTeamSLO: TeamSLO = {
   items: [mockTRTPayloadItem, mockTRTQualifierStatesItem],
 }
 
+const patchStream = '4.20.0-0.patch'
+
+export const mockPatchManagerTeamSLO: TeamSLO = {
+  team: 'Patch Manager',
+  workspace: {
+    kind: 'payload_streams',
+    schema_version: 1,
+    spec: {
+      window: '24h',
+      min_accepted: 1,
+      recent_payloads: 2,
+      streams: [{ release_controller: 'amd64', name: patchStream }],
+    },
+  },
+  evaluations: [
+    {
+      ...trtEvaluation,
+      name: 'accepted-patch-payload',
+      display_name: 'Accepted patch payloads',
+      result: {
+        window: '24h',
+        target: { min_accepted: 1 },
+        streams: [{ key: patchStream, release_controller: 'amd64', accepted: 0, met: false }],
+      },
+    },
+  ],
+  slo_components: [],
+  items: [
+    {
+      ...mockTRTPayloadItem,
+      id: 91,
+      group_key: patchStream,
+      item_key: 'patch-rejected',
+      details: { jobs: [] },
+      links: [],
+    },
+  ],
+}
+
 export const mockForceAcceptReason = 'Force-accepted: the blocking failure was a known flake.'
 
 const completedWithoutJobs: SLOItem = {

@@ -78,11 +78,14 @@ func Apply(db *gorm.DB, repo repositories.SLOWorkspaceRepository, cfg *types.Das
 			if err != nil {
 				return fmt.Errorf("team %s: %w", sloCfg.Team, err)
 			}
-			component, sub, err := SLOComponent(cfg, sloCfg.Team)
-			if err != nil {
-				return err
+			var component, sub string
+			if len(sloCfg.SLOComponents) > 0 {
+				component, sub, err = SLOComponent(cfg, sloCfg.Team)
+				if err != nil {
+					return err
+				}
 			}
-			if err := SeedTRTPayloadStreams(db, repo, sloCfg.Team, settings, component, sub); err != nil {
+			if err := seedPayloadStreams(db, repo, sloCfg.Team, settings, component, sub); err != nil {
 				return err
 			}
 			seeded = true
@@ -388,8 +391,7 @@ func SLOComponent(cfg *types.DashboardConfig, team string) (string, string, erro
 	return component.Slug, component.Subcomponents[0].Slug, nil
 }
 
-// SeedTRTPayloadStreams deletes existing payload rows for the team and writes a fresh seed.
-func SeedTRTPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository, team string, settings payloadv1.Settings, component, sub string) error {
+func seedPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository, team string, settings payloadv1.Settings, component, sub string) error {
 	existing, err := repo.ListByTeam(team)
 	if err != nil {
 		return err
@@ -405,15 +407,17 @@ func SeedTRTPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository
 	}
 
 	now := time.Now()
-	outageID, outageURL, err := replaceSeedOutage(db, component, sub, now)
-	if err != nil {
-		return err
-	}
 	seeded, err := buildSeed(now, team, settings.Streams, settings.RecentPayloads)
 	if err != nil {
 		return err
 	}
-	attachSampleLinks(seeded, settings.Streams, outageURL, outageID)
+	if component != "" {
+		outageID, outageURL, err := replaceSeedOutage(db, component, sub, now)
+		if err != nil {
+			return err
+		}
+		attachSampleLinks(seeded, settings.Streams, outageURL, outageID)
+	}
 	for i := range seeded {
 		stored, err := repo.UpsertItem(&seeded[i].item)
 		if err != nil {

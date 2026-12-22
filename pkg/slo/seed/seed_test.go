@@ -9,11 +9,55 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
+	"ship-status-dash/pkg/repositories"
 	"ship-status-dash/pkg/slo"
 	payloadv1 "ship-status-dash/pkg/slo/payloadstreams/v1"
 	"ship-status-dash/pkg/types"
 )
+
+func TestApplySeedsWorkspaceWithoutSLOComponents(t *testing.T) {
+	const config = `
+team_slos:
+  - team: Patch Manager
+    owners: [{user: developer}]
+    slo_components: []
+    slos:
+      - name: patch-acceptance
+        source: payload_acceptance
+        workspace:
+          kind: payload_streams
+          schema_version: 1
+          window: 24h
+          min_accepted: 1
+          recent_payloads: 2
+          streams:
+            - {release_controller: amd64, name: patch}
+            - {release_controller: multi, name: patch-multi}
+`
+	var cfg types.DashboardConfig
+	require.NoError(t, yaml.Unmarshal([]byte(config), &cfg))
+	require.NoError(t, cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings))
+	repo := &repositories.MockSLOWorkspaceRepository{Items: []types.SLOWorkspaceItem{
+		{ID: 1, Team: "TRT", Kind: payloadv1.Kind, ItemKey: "trt-existing"},
+		{ID: 2, Team: "Patch Manager", Kind: payloadv1.Kind, ItemKey: "old-patch"},
+	}}
+	require.NoError(t, Apply(nil, repo, &cfg))
+	items, err := repo.ListByTeam("Patch Manager")
+	require.NoError(t, err)
+	for _, stream := range []string{"patch", "patch-multi"} {
+		assert.GreaterOrEqual(t, len(itemsForStream(items, stream)), 2)
+	}
+	for _, item := range items {
+		assert.NotEqual(t, "old-patch", item.ItemKey)
+		assert.Equal(t, UpdatedBy, item.UpdatedBy)
+		assert.Empty(t, item.Links)
+	}
+	trtItems, err := repo.ListByTeam("TRT")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"trt-existing"}, itemKeysOf(trtItems))
+}
 
 func TestSLOComponentUsesListedSlug(t *testing.T) {
 	cfg := &types.DashboardConfig{
