@@ -12,15 +12,15 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-type TRTSLOPayloadPruner struct {
+type SLOPayloadPruner struct {
 	configManager *config.Manager[types.DashboardConfig]
 	sloRepo       repositories.SLOWorkspaceRepository
 	checkInterval time.Duration
 	logger        *logrus.Logger
 }
 
-func NewTRTSLOPayloadPruner(configManager *config.Manager[types.DashboardConfig], sloRepo repositories.SLOWorkspaceRepository, checkInterval time.Duration, logger *logrus.Logger) *TRTSLOPayloadPruner {
-	return &TRTSLOPayloadPruner{
+func NewSLOPayloadPruner(configManager *config.Manager[types.DashboardConfig], sloRepo repositories.SLOWorkspaceRepository, checkInterval time.Duration, logger *logrus.Logger) *SLOPayloadPruner {
+	return &SLOPayloadPruner{
 		configManager: configManager,
 		sloRepo:       sloRepo,
 		checkInterval: checkInterval,
@@ -28,12 +28,12 @@ func NewTRTSLOPayloadPruner(configManager *config.Manager[types.DashboardConfig]
 	}
 }
 
-func (p *TRTSLOPayloadPruner) Start(ctx context.Context) {
+func (p *SLOPayloadPruner) Start(ctx context.Context) {
 	if p.checkInterval <= 0 {
-		p.logger.WithField("check_interval", p.checkInterval).Error("TRT payload pruner disabled: interval must be positive")
+		p.logger.WithField("check_interval", p.checkInterval).Error("Payload pruner disabled: interval must be positive")
 		return
 	}
-	p.logger.WithField("check_interval", p.checkInterval).Info("Starting TRT payload pruner")
+	p.logger.WithField("check_interval", p.checkInterval).Info("Starting payload pruner")
 	ticker := time.NewTicker(p.checkInterval)
 	defer ticker.Stop()
 
@@ -41,7 +41,7 @@ func (p *TRTSLOPayloadPruner) Start(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			p.logger.Info("Stopping TRT payload pruner")
+			p.logger.Info("Stopping payload pruner")
 			return
 		case <-ticker.C:
 			p.prune()
@@ -49,9 +49,9 @@ func (p *TRTSLOPayloadPruner) Start(ctx context.Context) {
 	}
 }
 
-func (p *TRTSLOPayloadPruner) prune() {
-	logger := p.logger.WithField("check", "trt_slo_payload_prune")
-	logger.Info("Pruning expired TRT payload items")
+func (p *SLOPayloadPruner) prune() {
+	logger := p.logger.WithField("check", "slo_payload_prune")
+	logger.Info("Pruning expired payload items")
 
 	cfg := p.configManager.Get()
 	if cfg == nil {
@@ -68,13 +68,13 @@ func (p *TRTSLOPayloadPruner) prune() {
 		err := p.sloRepo.PruneTeamItems(sloCfg.Team, func(items []types.SLOWorkspaceItem) []uint {
 			ids, err := slo.PruneIDs(now, ws, items)
 			if err != nil {
-				teamLogger.WithField("error", err).Error("Failed to select TRT payload items")
+				teamLogger.WithField("error", err).Error("Failed to select payload items")
 				return nil
 			}
 			return ids
 		})
 		if err != nil {
-			teamLogger.WithField("error", err).Error("Failed to prune TRT payload items")
+			teamLogger.WithField("error", err).Error("Failed to prune payload items")
 		}
 	}
 }

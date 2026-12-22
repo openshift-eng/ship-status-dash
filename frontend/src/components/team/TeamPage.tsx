@@ -161,8 +161,12 @@ const TeamPage = () => {
           onChanged: () => reloadSLO(true),
         })}
 
-      <SectionTitle>Sub components</SectionTitle>
-      <SubComponentList filters={filters} />
+      <SubComponentList
+        key={decodedTeam}
+        filters={filters}
+        heading={<SectionTitle>Sub components</SectionTitle>}
+        hideWhenEmpty
+      />
     </StyledContainer>
   )
 }

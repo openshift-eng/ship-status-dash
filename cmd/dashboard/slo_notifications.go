@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
+	"github.com/slack-go/slack/slackutilsx"
 
 	"ship-status-dash/pkg/config"
 	"ship-status-dash/pkg/slo"
@@ -32,15 +33,17 @@ type sloNotificationSchedule struct {
 }
 
 type sloNotifier struct {
-	listItems func(string) ([]types.SLOWorkspaceItem, error)
+	manager   *config.Manager[types.DashboardConfig]
+	listItems func(context.Context, string) ([]types.SLOWorkspaceItem, error)
 	send      func(context.Context, string, string) error
 	baseURL   string
 	log       *logrus.Logger
 	schedules map[sloNotificationKey]sloNotificationSchedule
 }
 
-func runSLONotifications(ctx context.Context, manager *config.Manager[types.DashboardConfig], listItems func(string) ([]types.SLOWorkspaceItem, error), sender sloSlackSender, baseURL string, log *logrus.Logger) {
-	notifier := sloNotifier{
+func newSLONotifier(manager *config.Manager[types.DashboardConfig], listItems func(context.Context, string) ([]types.SLOWorkspaceItem, error), sender sloSlackSender, baseURL string, log *logrus.Logger) *sloNotifier {
+	return &sloNotifier{
+		manager:   manager,
 		listItems: listItems,
 		send: func(ctx context.Context, channel, text string) error {
 			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -52,15 +55,18 @@ func runSLONotifications(ctx context.Context, manager *config.Manager[types.Dash
 		baseURL: strings.TrimRight(baseURL, "/"),
 		log:     log,
 	}
+}
+
+func (notifier *sloNotifier) Start(ctx context.Context) {
 	reload := make(chan struct{}, 1)
-	manager.OnUpdate(func(*types.DashboardConfig) {
+	notifier.manager.OnUpdate(func(*types.DashboardConfig) {
 		select {
 		case reload <- struct{}{}:
 		default:
 		}
 	})
 	for ctx.Err() == nil {
-		next := notifier.runDue(ctx, time.Now(), manager.Get())
+		next := notifier.runDue(ctx, time.Now(), notifier.manager.Get())
 		var tick <-chan time.Time
 		var timer *time.Timer
 		if !next.IsZero() {
@@ -74,6 +80,16 @@ func runSLONotifications(ctx context.Context, manager *config.Manager[types.Dash
 		}
 		if timer != nil {
 			timer.Stop()
+		}
+	}
+}
+
+func warnDisabledSLONotifications(log *logrus.Logger, cfg *types.DashboardConfig) {
+	for _, team := range cfg.TeamSLOs {
+		for _, named := range team.SLOs {
+			if named.SlackNotifications != nil {
+				log.WithFields(logrus.Fields{"team": team.Team, "slo": named.Name}).Warn("SLO Slack notifications disabled (SLACK_BOT_TOKEN not set)")
+			}
 		}
 	}
 }
@@ -116,19 +132,23 @@ func (notifier *sloNotifier) notify(ctx context.Context, now time.Time, team typ
 		}
 	}
 	page := notifier.baseURL + "/team/" + url.PathEscape(team.Team)
-	viewLink := fmt.Sprintf("<%s#slo|View %s SLO>", page, escapeSlackText(team.Team))
+	viewLink := fmt.Sprintf("<%s#slo|View %s SLO>", page, slackutilsx.EscapeMessage(team.Team))
 	reminder := settings.ReminderMessage
 	if reminder == "" {
 		reminder = "Payload SLO reminder"
 	}
-	post(escapeSlackText(reminder) + " · " + viewLink)
+	post(slackutilsx.EscapeMessage(reminder) + " · " + viewLink)
 
 	if ctx.Err() != nil {
 		return
 	}
-	items, err := notifier.listItems(team.Team)
+	loadCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	items, err := notifier.listItems(loadCtx, team.Team)
+	cancel()
 	if err != nil {
-		log.WithError(err).Error("Failed to load items for SLO notification")
+		if ctx.Err() == nil {
+			log.WithError(err).Error("Failed to load items for SLO notification")
+		}
 		return
 	}
 	evaluations, err := slo.Evaluate(now, &team, items)
@@ -162,13 +182,7 @@ func (notifier *sloNotifier) notify(ctx context.Context, now time.Time, team typ
 			}
 			streamLink := fmt.Sprintf("<%s#stream-%s|View stream payloads>", page, url.PathEscape(stream.Key))
 			post(fmt.Sprintf("%s: %s. %d accepted in %s (target: at least %d). %s · %s",
-				escapeSlackText(breach), escapeSlackText(stream.Key), stream.Accepted, window, target.MinAccepted, viewLink, streamLink))
+				slackutilsx.EscapeMessage(breach), slackutilsx.EscapeMessage(stream.Key), stream.Accepted, window, target.MinAccepted, viewLink, streamLink))
 		}
 	}
-}
-
-var slackTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
-func escapeSlackText(text string) string {
-	return slackTextEscaper.Replace(text)
 }

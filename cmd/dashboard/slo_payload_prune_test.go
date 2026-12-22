@@ -17,8 +17,8 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-func TestTRTSLOPayloadPrunerRejectsNonpositiveInterval(t *testing.T) {
-	pruner := NewTRTSLOPayloadPruner(nil, nil, 0, logrus.New())
+func TestSLOPayloadPrunerRejectsNonpositiveInterval(t *testing.T) {
+	pruner := NewSLOPayloadPruner(nil, nil, 0, logrus.New())
 	assert.NotPanics(t, func() {
 		pruner.Start(context.Background())
 	})
@@ -68,7 +68,7 @@ func TestSLOPayloadRetention(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			pruner := NewTRTSLOPayloadPruner(sloConfigManager(t, sloTeamConfig(tt.recent)), repo, time.Minute, logrus.New())
+			pruner := NewSLOPayloadPruner(sloConfigManager(t, sloTeamConfig(tt.recent)), repo, time.Minute, logrus.New())
 			pruner.prune()
 			var keys []string
 			for _, item := range repo.Items {

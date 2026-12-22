@@ -13,6 +13,7 @@ Feature: Team SLO workspace
     And I should see the team heading "TRT Dashboard"
     And I should see "nightly-rejected"
     And I should see "3 Payload Streak"
+    And I should see "Sub components"
 
   Scenario: Team SLO owner sees add and edit
     Given I am logged in as a TRT SLO owner
@@ -36,14 +37,15 @@ Feature: Team SLO workspace
 
     Examples:
       | owner         | ownedStream     | ownedPayload     | otherTeam     | otherStream     | otherPayload     |
-      | TRT           | 5.1.0-0.nightly | nightly-rejected | Patch Manager | 4.20.0-0.patch  | patch-rejected   |
-      | Patch Manager | 4.20.0-0.patch  | patch-rejected   | TRT           | 5.1.0-0.nightly | nightly-rejected |
+      | TRT           | 5.1.0-0.nightly | nightly-rejected | patch-manager | 4.20            | patch-rejected   |
+      | patch-manager | 4.20            | patch-rejected   | TRT           | 5.1.0-0.nightly | nightly-rejected |
 
   Scenario: A logged-out viewer sees Patch Manager's payloads but cannot edit them
     Given both payload workspaces are available to a "neither team" editor
     When I open the main dashboard
-    And I follow the home stream chip for "4.20.0-0.patch"
-    Then the "Patch Manager" SLO shows "patch-rejected" in the linked "4.20.0-0.patch" stream and not "nightly-rejected"
+    And I follow the home stream chip for "4.20"
+    Then the "patch-manager" SLO shows "patch-rejected" in the linked "4.20" stream and not "nightly-rejected"
+    And the team page has no sub-components well
     And I should not see the "Add payload" button
     And I should not see the "Edit" button
 

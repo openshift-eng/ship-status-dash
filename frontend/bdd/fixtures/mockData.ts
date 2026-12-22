@@ -524,10 +524,10 @@ export const mockTRTTeamSLO: TeamSLO = {
   items: [mockTRTPayloadItem, mockTRTQualifierStatesItem],
 }
 
-const patchStream = '4.20.0-0.patch'
+const patchStream = '4.20'
 
 export const mockPatchManagerTeamSLO: TeamSLO = {
-  team: 'Patch Manager',
+  team: 'patch-manager',
   workspace: {
     kind: 'payload_streams',
     schema_version: 1,

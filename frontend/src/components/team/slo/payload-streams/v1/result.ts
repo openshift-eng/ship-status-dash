@@ -1,6 +1,10 @@
 import type { SLOEvaluation, SLOWorkspace } from '../../../../../types'
 import { formatAge } from '../../format'
 
+export const PAYLOAD_STREAMS_KIND = 'payload_streams'
+export const PAYLOAD_STREAMS_SCHEMA_VERSION = 1
+export const PAYLOAD_ACCEPTANCE_SOURCE = 'payload_acceptance'
+
 export interface PayloadStream {
   release_controller: string
   release_controller_url?: string
@@ -77,14 +81,18 @@ export const streamTooltip = (
 }
 
 export const payloadSettings = (workspace: SLOWorkspace): PayloadSettings | undefined => {
-  if (workspace.kind !== 'payload_streams' || workspace.schema_version !== 1 || !workspace.spec) {
+  if (
+    workspace.kind !== PAYLOAD_STREAMS_KIND ||
+    workspace.schema_version !== PAYLOAD_STREAMS_SCHEMA_VERSION ||
+    !workspace.spec
+  ) {
     return undefined
   }
   return workspace.spec as PayloadSettings
 }
 
 export const payloadResult = (evaluation?: SLOEvaluation): PayloadResult | undefined => {
-  if (!evaluation || evaluation.source !== 'payload_acceptance' || !evaluation.result) {
+  if (!evaluation || evaluation.source !== PAYLOAD_ACCEPTANCE_SOURCE || !evaluation.result) {
     return undefined
   }
   return evaluation.result as PayloadResult

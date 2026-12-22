@@ -172,7 +172,7 @@ team_slos:
               release_controller_url: "https://multi.ocp.releases.ci.openshift.org/"
               name: "5.1.0-0.nightly-multi"
               window: 168h
-  - team: Patch Manager
+  - team: patch-manager
     owners:
       - user: "developer"
     slo_components: []
@@ -188,6 +188,6 @@ team_slos:
           recent_payloads: 2
           streams:
             - release_controller: amd64
-              name: "4.20.0-0.patch"
+              name: "4.20"
             - release_controller: multi
-              name: "4.20.0-0.patch-multi"
+              name: "4.20-multi"

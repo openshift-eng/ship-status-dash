@@ -3,7 +3,6 @@ package slo
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	v1 "ship-status-dash/pkg/slo/payloadstreams/v1"
@@ -22,27 +21,6 @@ type Evaluation struct {
 func isPayloadEvaluation(named types.NamedSLO) bool {
 	ws := named.Workspace
 	return ws != nil && named.Source == v1.Source && ws.Kind == v1.Kind && ws.SchemaVersion == v1.SchemaVersion
-}
-
-// ValidateSlackNotifications checks that opt-in notifications have a usable evaluation and schedule.
-func ValidateSlackNotifications(cfg *types.DashboardConfig) error {
-	for _, team := range cfg.TeamSLOs {
-		for _, named := range team.SLOs {
-			settings := named.SlackNotifications
-			if settings == nil {
-				continue
-			}
-			switch {
-			case !isPayloadEvaluation(named):
-				return fmt.Errorf("team %q slo %q: slack_notifications requires a payload_acceptance SLO with a payload_streams v1 workspace", team.Team, named.Name)
-			case strings.TrimSpace(settings.Channel) == "":
-				return fmt.Errorf("team %q slo %q: slack_notifications.channel is required", team.Team, named.Name)
-			case settings.Cadence <= 0:
-				return fmt.Errorf("team %q slo %q: slack_notifications.cadence must be positive", team.Team, named.Name)
-			}
-		}
-	}
-	return nil
 }
 
 // Evaluate returns results for known sources on this team. Unknown sources are omitted.

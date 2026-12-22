@@ -24,7 +24,7 @@ flowchart TB
         AuthMW["HMAC auth middleware<br/>(protected routes only)"]
         ReportProc["ComponentMonitorReportProcessor"]
         AbsentChecker["AbsentReportChecker"]
-        TRTPayloadPruner["TRTPayloadPruner"]
+        SLOPayloadPruner["SLOPayloadPruner"]
         SLONotifier["Payload SLO notifications"]
         OutageMgr["DBOutageManager"]
         ConfigMgr["Config manager"]
@@ -67,7 +67,7 @@ flowchart TB
     AuthMW --> OutageMgr & ReportProc
     API --> SPA
     AbsentChecker --> OutageMgr
-    TRTPayloadPruner --> PG
+    SLOPayloadPruner --> PG
     SLONotifier -->|workspace items| PG
     SLONotifier -->|schedule and thresholds| ConfigMgr
     OutageMgr --> PG

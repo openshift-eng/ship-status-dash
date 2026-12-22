@@ -3,14 +3,22 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/sirupsen/logrus"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"ship-status-dash/pkg/config"
 	"ship-status-dash/pkg/repositories"
 	"ship-status-dash/pkg/slo"
 	payloadv1 "ship-status-dash/pkg/slo/payloadstreams/v1"
@@ -19,7 +27,7 @@ import (
 
 const sloNotificationTestConfig = `
 team_slos:
-  - team: Patch Manager
+  - team: patch-manager
     owners: [{user: patch-owner}]
     slo_components: []
     slos:
@@ -81,7 +89,7 @@ func TestScheduledSLONotifications(t *testing.T) {
 		{
 			name: "breach uses evaluated stream override and excludes TRT data",
 			add: []types.SLOWorkspaceItem{
-				accepted("Patch Manager", "patch-multi", due.Add(-13*time.Hour)),
+				accepted("patch-manager", "patch-multi", due.Add(-13*time.Hour)),
 				accepted("TRT", "patch-multi", due),
 			},
 			wantBreaches: []struct{ stream, observation string }{{"patch-multi", "1 accepted in 12h (target: at least 2)"}},
@@ -94,18 +102,18 @@ func TestScheduledSLONotifications(t *testing.T) {
 				{"patch-multi", "1 accepted in 12h (target: at least 2)"},
 			},
 		},
-		{name: "passing streams only get the reminder", add: []types.SLOWorkspaceItem{accepted("Patch Manager", "patch-multi", due)}},
+		{name: "passing streams only get the reminder", add: []types.SLOWorkspaceItem{accepted("patch-manager", "patch-multi", due)}},
 		{name: "unavailable data only gets the reminder", unavailable: true},
 		{name: "unavailable evaluation only gets the reminder", invalidSpec: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := notificationConfig(t)
-			ctx := context.Background()
+			ctx := t.Context()
 			repo := &repositories.MockSLOWorkspaceRepository{Items: []types.SLOWorkspaceItem{
-				accepted("Patch Manager", "patch-multi", due.Add(-time.Hour)),
+				accepted("patch-manager", "patch-multi", due.Add(-time.Hour)),
 			}}
 			if !tt.patchMiss {
-				repo.Items = append(repo.Items, accepted("Patch Manager", "patch", due.Add(-time.Hour)))
+				repo.Items = append(repo.Items, accepted("patch-manager", "patch", due.Add(-time.Hour)))
 			}
 			repo.Items = append(repo.Items, tt.add...)
 			if tt.unavailable {
@@ -126,29 +134,26 @@ func TestScheduledSLONotifications(t *testing.T) {
 				},
 			}
 
-			assert.Equal(t, due, notifier.runDue(ctx, start, cfg))
-			assert.Equal(t, due, notifier.runDue(ctx, due.Add(-time.Second), cfg))
+			assert.Empty(t, cmp.Diff(due, notifier.runDue(ctx, start, cfg)), "first due (-want +got)")
+			assert.Empty(t, cmp.Diff(due, notifier.runDue(ctx, due.Add(-time.Second), cfg)), "early tick (-want +got)")
 			assert.Empty(t, sent)
-			assert.Equal(t, due.Add(2*time.Hour), notifier.runDue(ctx, due, cfg))
-			require.Len(t, sent, 1+len(tt.wantBreaches))
-			assert.Equal(t, "Review patches &lt;today&gt; · <https://dashboard.example.test/team/Patch%20Manager#slo|View Patch Manager SLO>", sent[0])
-			for index, result := range tt.wantBreaches {
-				message := sent[index+1]
-				assert.Contains(t, message, "Patch target missed: "+result.stream+". "+result.observation)
-				assert.Contains(t, message, "/team/Patch%20Manager#slo|")
-				assert.Contains(t, message, "/team/Patch%20Manager#stream-"+result.stream+"|")
+			assert.Empty(t, cmp.Diff(due.Add(2*time.Hour), notifier.runDue(ctx, due, cfg)), "next due (-want +got)")
+			const link = "<https://dashboard.example.test/team/patch-manager#slo|View patch-manager SLO>"
+			want := []string{"Review patches &lt;today&gt; · " + link}
+			for _, result := range tt.wantBreaches {
+				want = append(want, fmt.Sprintf("Patch target missed: %s. %s. %s · <https://dashboard.example.test/team/patch-manager#stream-%s|View stream payloads>", result.stream, result.observation, link, result.stream))
 			}
 			notifier.runDue(ctx, due, cfg)
-			assert.Len(t, sent, 1+len(tt.wantBreaches))
+			assert.Empty(t, cmp.Diff(want, sent), "messages (-want +got)")
 		})
 	}
 }
 
 func TestSLONotificationScheduleReload(t *testing.T) {
 	cfg := notificationConfig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	notifier := sloNotifier{}
+	notifier := sloNotifier{log: logrus.New()}
 	assert.Equal(t, start.Add(2*time.Hour), notifier.runDue(ctx, start, cfg))
 	settings := cfg.TeamSLOs[0].SLOs[0].SlackNotifications
 	settings.Channel = "CNEW"
@@ -160,6 +165,98 @@ func TestSLONotificationScheduleReload(t *testing.T) {
 	assert.Empty(t, notifier.schedules)
 }
 
+func TestSLONotificationSchedulesAreIndependent(t *testing.T) {
+	cfg := notificationConfig(t)
+	trt := &cfg.TeamSLOs[1].SLOs[0]
+	trt.Name = cfg.TeamSLOs[0].SLOs[0].Name
+	trt.SlackNotifications = &types.SLOSlackNotifications{Channel: "CTRT", Cadence: 3 * time.Hour}
+	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var channels []string
+	notifier := sloNotifier{
+		log: logrus.New(),
+		send: func(_ context.Context, channel, _ string) error {
+			channels = append(channels, channel)
+			return errors.New("Slack rejected the message")
+		},
+		listItems: func(context.Context, string) ([]types.SLOWorkspaceItem, error) {
+			return nil, errors.New("workspace unavailable")
+		},
+	}
+	var next []time.Time
+	for _, offset := range []time.Duration{0, 2 * time.Hour, 2*time.Hour + time.Minute, 3 * time.Hour} {
+		next = append(next, notifier.runDue(t.Context(), start.Add(offset), cfg))
+	}
+	want := []time.Time{start.Add(2 * time.Hour), start.Add(3 * time.Hour), start.Add(3 * time.Hour), start.Add(4 * time.Hour)}
+	assert.Empty(t, cmp.Diff(want, next), "next due times (-want +got)")
+	assert.Empty(t, cmp.Diff([]string{"C123TEST", "CTRT"}, channels), "destination channels (-want +got)")
+}
+
+type notificationSenderFunc func(context.Context, string, ...slack.MsgOption) (string, string, error)
+
+func (send notificationSenderFunc) PostMessageContext(ctx context.Context, channel string, options ...slack.MsgOption) (string, string, error) {
+	return send(ctx, channel, options...)
+}
+
+func TestSLONotifierStartReloadAndCancel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dashboard.yaml")
+	initial := strings.Replace(sloNotificationTestConfig, "cadence: 2h", "cadence: 2m", 1)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	synctest.Test(t, func(t *testing.T) {
+		log := logrus.New()
+		manager, err := config.NewManager(path, func(path string) (*types.DashboardConfig, error) {
+			return loadAndValidateConfig(log, path)
+		}, log, 10*time.Second)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		require.NoError(t, manager.Watch(ctx))
+		var channels []string
+		sender := notificationSenderFunc(func(_ context.Context, channel string, _ ...slack.MsgOption) (string, string, error) {
+			channels = append(channels, channel)
+			return channel, "", nil
+		})
+		loads := 0
+		loadItems := func(ctx context.Context, _ string) ([]types.SLOWorkspaceItem, error) {
+			loads++
+			if loads == 1 {
+				return nil, errors.New("workspace unavailable")
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		notifier := newSLONotifier(manager, loadItems, sender, "https://dashboard.example.test/", log)
+		done := make(chan struct{})
+		go func() {
+			notifier.Start(ctx)
+			close(done)
+		}()
+		synctest.Wait()
+		time.Sleep(2*time.Minute - time.Second)
+		synctest.Wait()
+		require.Empty(t, channels)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, []string{"C123TEST"}, channels)
+
+		reloaded := strings.NewReplacer("cadence: 2m", "cadence: 1m", "C123TEST", "CRELOAD").Replace(initial)
+		require.NoError(t, os.WriteFile(path, []byte(reloaded), 0o600))
+		time.Sleep(69 * time.Second)
+		synctest.Wait()
+		require.Equal(t, []string{"C123TEST"}, channels)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Empty(t, cmp.Diff([]string{"C123TEST", "CRELOAD"}, channels), "reload destinations (-want +got)")
+		require.Equal(t, 2, loads)
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("notifier did not stop while loading workspace items")
+		}
+	})
+}
+
 func TestValidateSlackNotifications(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -168,7 +265,10 @@ func TestValidateSlackNotifications(t *testing.T) {
 	}{
 		{name: "omitted", change: func(named *types.NamedSLO) { named.SlackNotifications = nil }},
 		{name: "blank channel", change: func(named *types.NamedSLO) { named.SlackNotifications.Channel = " " }, want: "channel is required"},
-		{name: "zero cadence", change: func(named *types.NamedSLO) { named.SlackNotifications.Cadence = 0 }, want: "cadence must be positive"},
+		{name: "padded channel", change: func(named *types.NamedSLO) { named.SlackNotifications.Channel = " C123TEST " }, want: "channel must not have leading or trailing whitespace"},
+		{name: "zero cadence", change: func(named *types.NamedSLO) { named.SlackNotifications.Cadence = 0 }, want: "cadence must be at least 1m"},
+		{name: "below minimum cadence", change: func(named *types.NamedSLO) { named.SlackNotifications.Cadence = time.Minute - time.Nanosecond }, want: "cadence must be at least 1m"},
+		{name: "minimum cadence", change: func(named *types.NamedSLO) { named.SlackNotifications.Cadence = time.Minute }},
 		{name: "unsupported version", change: func(named *types.NamedSLO) { named.Workspace.SchemaVersion++ }, want: "requires a payload_acceptance SLO"},
 		{name: "unknown evaluator", change: func(named *types.NamedSLO) { named.Source = "unknown" }, want: "requires a payload_acceptance SLO"},
 	} {

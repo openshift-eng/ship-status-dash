@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -174,6 +175,17 @@ func TestLoadAndValidateMonitoringFrequency(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadAndValidateSlackNotifications(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	config := strings.NewReplacer("cadence: 2h", "cadence: 1ns", "channel: C123TEST", `channel: " C123TEST "`,
+		"name: accepted-nightlies\n        source: payload_acceptance", "name: accepted-nightlies\n        source: unknown\n        slack_notifications: {cadence: 1m, channel: CTRT}").Replace(sloNotificationTestConfig)
+	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+	_, err := loadAndValidateConfig(logrus.New(), path)
+	assert.ErrorContains(t, err, `team "patch-manager" slo "accepted-patches": slack_notifications.channel must not have leading or trailing whitespace`)
+	assert.ErrorContains(t, err, `team "patch-manager" slo "accepted-patches": slack_notifications.cadence must be at least 1m`)
+	assert.ErrorContains(t, err, `team "TRT" slo "accepted-nightlies": slack_notifications requires a payload_acceptance SLO`)
 }
 
 func TestValidateOnlyOptionsValidation(t *testing.T) {

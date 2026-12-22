@@ -68,7 +68,20 @@ Given(
 )
 
 When('I follow the home stream chip for {string}', async ({ page }, stream: string) => {
-  await page.getByRole('link', { name: `${stream}: SLO missed`, exact: true }).click()
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/sub-components' &&
+        new URL(response.url()).searchParams.has('team'),
+    ),
+    page.getByRole('link', { name: `${stream}: SLO missed`, exact: true }).click(),
+  ])
+})
+
+Then('the team page has no sub-components well', async ({ page }) => {
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
+  await expect(page.getByText('Sub components', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('No sub-components match the current filters.')).toHaveCount(0)
 })
 
 Then(

@@ -1,4 +1,5 @@
 import { Alert, Box, CircularProgress, styled, Typography } from '@mui/material'
+import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import useIntervalRefresh from '../../hooks/useIntervalRefresh'
@@ -30,9 +31,11 @@ function toSubComponent(item: SubComponentListItem): SubComponent {
 
 interface SubComponentListProps {
   filters: SubComponentListParams
+  heading?: ReactNode
+  hideWhenEmpty?: boolean
 }
 
-const SubComponentList = ({ filters }: SubComponentListProps) => {
+const SubComponentList = ({ filters, heading, hideWhenEmpty }: SubComponentListProps) => {
   const [items, setItems] = useState<SubComponentListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -101,8 +104,13 @@ const SubComponentList = ({ filters }: SubComponentListProps) => {
 
   useIntervalRefresh(() => fetchItems(true))
 
+  if (hideWhenEmpty && !loading && !error && items.length === 0) {
+    return null
+  }
+
   return (
     <>
+      {!loading && !error && heading}
       {loading && (
         <LoadingBox>
           <CircularProgress />

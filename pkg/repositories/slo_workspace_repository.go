@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 
 	"gorm.io/gorm"
@@ -12,7 +13,7 @@ import (
 
 // SLOWorkspaceRepository persists SLO workspace items and their links.
 type SLOWorkspaceRepository interface {
-	ListByTeam(team string) ([]types.SLOWorkspaceItem, error)
+	ListByTeam(ctx context.Context, team string) ([]types.SLOWorkspaceItem, error)
 	UpsertItem(item *types.SLOWorkspaceItem) (*types.SLOWorkspaceItem, error)
 	DeleteItem(team, kind, itemKey string) error
 	DeleteItems(ids []uint) error
@@ -30,9 +31,9 @@ func NewGORMSLOWorkspaceRepository(db *gorm.DB) SLOWorkspaceRepository {
 	return &gormSLOWorkspaceRepository{db: db}
 }
 
-func (r *gormSLOWorkspaceRepository) ListByTeam(team string) (items []types.SLOWorkspaceItem, err error) {
+func (r *gormSLOWorkspaceRepository) ListByTeam(ctx context.Context, team string) (items []types.SLOWorkspaceItem, err error) {
 	defer telemetry.ObserveDB(r.db.Statement.Context, telemetry.SLORead, &err)()
-	err = r.db.Preload("Links").Where("team = ?", team).Find(&items).Error
+	err = r.db.WithContext(ctx).Preload("Links").Where("team = ?", team).Find(&items).Error
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +155,10 @@ type MockSLOWorkspaceRepository struct {
 	nextLink uint
 }
 
-func (m *MockSLOWorkspaceRepository) ListByTeam(team string) ([]types.SLOWorkspaceItem, error) {
+func (m *MockSLOWorkspaceRepository) ListByTeam(ctx context.Context, team string) ([]types.SLOWorkspaceItem, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if m.ListErr != nil {
 		return nil, m.ListErr
 	}
@@ -220,7 +224,7 @@ func (m *MockSLOWorkspaceRepository) DeleteItems(ids []uint) error {
 }
 
 func (m *MockSLOWorkspaceRepository) PruneTeamItems(team string, idsFrom func([]types.SLOWorkspaceItem) []uint) error {
-	items, err := m.ListByTeam(team)
+	items, err := m.ListByTeam(context.Background(), team)
 	if err != nil {
 		return err
 	}
