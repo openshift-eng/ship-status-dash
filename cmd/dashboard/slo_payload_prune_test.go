@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,6 +88,38 @@ func TestSLOPayloadRetention(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSLOPayloadRetentionIsIndependentPerTeam(t *testing.T) {
+	cfg := sloTeamConfig(1)
+	patch := sloTeamConfig(2).TeamSLOs[0]
+	patch.Team = "patch-manager"
+	cfg.TeamSLOs = append(cfg.TeamSLOs, patch)
+	now := time.Now().UTC()
+	repo := &repositories.MockSLOWorkspaceRepository{}
+	for _, team := range cfg.TeamSLOs {
+		for index, key := range []string{"newest", "older", "oldest"} {
+			repo.Items = append(repo.Items, types.SLOWorkspaceItem{
+				Model:         gorm.Model{ID: uint(len(repo.Items) + 1)},
+				Team:          team.Team,
+				Kind:          payloadv1.Kind,
+				SchemaVersion: payloadv1.SchemaVersion,
+				ItemKey:       key,
+				GroupKey:      "nightly",
+				Outcome:       payloadv1.OutcomeRejected,
+				OccurredAt:    now.Add(-time.Duration(index+2) * 24 * time.Hour),
+			})
+		}
+	}
+
+	pruner := NewSLOPayloadPruner(sloConfigManager(t, cfg), repo, time.Minute, logrus.New())
+	pruner.prune()
+	keysByTeam := map[string][]string{}
+	for _, item := range repo.Items {
+		keysByTeam[item.Team] = append(keysByTeam[item.Team], item.ItemKey)
+	}
+	want := map[string][]string{"TRT": {"newest"}, "patch-manager": {"newest", "older"}}
+	assert.Empty(t, cmp.Diff(want, keysByTeam), "retained rows by team (-want +got)")
 }
 
 func sloTeamConfig(recent int) *types.DashboardConfig {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -138,7 +139,7 @@ func TestScheduledSLONotifications(t *testing.T) {
 			assert.Empty(t, cmp.Diff(due, notifier.runDue(ctx, due.Add(-time.Second), cfg)), "early tick (-want +got)")
 			assert.Empty(t, sent)
 			assert.Empty(t, cmp.Diff(due.Add(2*time.Hour), notifier.runDue(ctx, due, cfg)), "next due (-want +got)")
-			const link = "<https://dashboard.example.test/team/patch-manager#slo|View patch-manager SLO>"
+			const link string = "<https://dashboard.example.test/team/patch-manager#slo|View patch-manager SLO>"
 			want := []string{"Review patches &lt;today&gt; · " + link}
 			for _, result := range tt.wantBreaches {
 				want = append(want, fmt.Sprintf("Patch target missed: %s. %s. %s · <https://dashboard.example.test/team/patch-manager#stream-%s|View stream payloads>", result.stream, result.observation, link, result.stream))
@@ -191,6 +192,62 @@ func TestSLONotificationSchedulesAreIndependent(t *testing.T) {
 	assert.Empty(t, cmp.Diff([]string{"C123TEST", "CTRT"}, channels), "destination channels (-want +got)")
 }
 
+func TestWarnDisabledSLONotifications(t *testing.T) {
+	var logs bytes.Buffer
+	log := logrus.New()
+	log.SetOutput(&logs)
+	log.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
+
+	warnDisabledSLONotifications(log, notificationConfig(t))
+
+	assert.JSONEq(t, `{
+		"level": "warning",
+		"msg": "SLO Slack notifications disabled (SLACK_BOT_TOKEN not set)",
+		"team": "patch-manager",
+		"slo": "accepted-patches"
+	}`, logs.String())
+}
+
+func TestSLONotificationSendFailureWaitsForNextCadence(t *testing.T) {
+	var logs bytes.Buffer
+	log := logrus.New()
+	log.SetOutput(&logs)
+	log.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
+	cfg := notificationConfig(t)
+	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	due := start.Add(2 * time.Hour)
+	next := due.Add(2 * time.Hour)
+	var attempts []string
+	notifier := newSLONotifier(nil, func(context.Context, string) ([]types.SLOWorkspaceItem, error) {
+		return []types.SLOWorkspaceItem{
+			{Kind: payloadv1.Kind, GroupKey: "patch", Outcome: payloadv1.OutcomeAccepted, OccurredAt: start},
+			{Kind: payloadv1.Kind, GroupKey: "patch-multi", Outcome: payloadv1.OutcomeAccepted, OccurredAt: start},
+			{Kind: payloadv1.Kind, GroupKey: "patch-multi", Outcome: payloadv1.OutcomeAccepted, OccurredAt: start.Add(time.Minute)},
+		}, nil
+	}, notificationSenderFunc(func(_ context.Context, channel string, _ ...slack.MsgOption) (string, string, error) {
+		attempts = append(attempts, channel)
+		if len(attempts) == 1 {
+			return "", "", errors.New("Slack rejected the message")
+		}
+		return channel, "", nil
+	}), "https://dashboard.example.test", log)
+
+	assert.Equal(t, due, notifier.runDue(t.Context(), start, cfg))
+	assert.Empty(t, attempts, "attempts before the first due time")
+	assert.Equal(t, next, notifier.runDue(t.Context(), due, cfg))
+	assert.Equal(t, next, notifier.runDue(t.Context(), next.Add(-time.Second), cfg))
+	assert.Empty(t, cmp.Diff([]string{"C123TEST"}, attempts), "attempts before the next cadence (-want +got)")
+	assert.Equal(t, next.Add(2*time.Hour), notifier.runDue(t.Context(), next, cfg))
+	assert.Empty(t, cmp.Diff([]string{"C123TEST", "C123TEST"}, attempts), "attempts at the next cadence (-want +got)")
+	assert.JSONEq(t, `{
+		"level": "error",
+		"msg": "Failed to post SLO notification",
+		"error": "Slack rejected the message",
+		"team": "patch-manager",
+		"slo": "accepted-patches"
+	}`, logs.String())
+}
+
 type notificationSenderFunc func(context.Context, string, ...slack.MsgOption) (string, string, error)
 
 func (send notificationSenderFunc) PostMessageContext(ctx context.Context, channel string, options ...slack.MsgOption) (string, string, error) {
@@ -233,20 +290,20 @@ func TestSLONotifierStartReloadAndCancel(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(2*time.Minute - time.Second)
 		synctest.Wait()
-		require.Empty(t, channels)
+		require.Empty(t, cmp.Diff([]string(nil), channels), "destinations before first due time (-want +got)")
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.Equal(t, []string{"C123TEST"}, channels)
+		require.Empty(t, cmp.Diff([]string{"C123TEST"}, channels), "pre-reload destination (-want +got)")
 
 		reloaded := strings.NewReplacer("cadence: 2m", "cadence: 1m", "C123TEST", "CRELOAD").Replace(initial)
 		require.NoError(t, os.WriteFile(path, []byte(reloaded), 0o600))
 		time.Sleep(69 * time.Second)
 		synctest.Wait()
-		require.Equal(t, []string{"C123TEST"}, channels)
+		require.Empty(t, cmp.Diff([]string{"C123TEST"}, channels), "destinations before reloaded due time (-want +got)")
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.Empty(t, cmp.Diff([]string{"C123TEST", "CRELOAD"}, channels), "reload destinations (-want +got)")
-		require.Equal(t, 2, loads)
+		require.Equal(t, 2, loads, "workspace loads before cancellation")
 		cancel()
 		synctest.Wait()
 		select {

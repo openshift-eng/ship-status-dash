@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -205,8 +206,8 @@ func TestCheckedInDashboardConfigsRoundTripTeamSLOs(t *testing.T) {
 					team, reloaded := cfg.TeamSLOByTeam(expected.name), again.TeamSLOByTeam(expected.name)
 					require.NotNil(t, team)
 					require.NotNil(t, reloaded)
-					assert.ElementsMatch(t, expected.components, team.SLOComponents)
-					assert.ElementsMatch(t, expected.components, reloaded.SLOComponents)
+					assert.Empty(t, cmp.Diff(expected.components, team.SLOComponents, cmpopts.EquateEmpty()), "loaded components (-want +got)")
+					assert.Empty(t, cmp.Diff(expected.components, reloaded.SLOComponents, cmpopts.EquateEmpty()), "round-tripped components (-want +got)")
 					require.NotNil(t, team.Workspace())
 					require.NotNil(t, reloaded.Workspace())
 					var want, got map[string]any

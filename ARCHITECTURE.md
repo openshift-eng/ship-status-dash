@@ -217,7 +217,7 @@ Local development mirrors this layout with [`mock-oauth-proxy`](cmd/mock-oauth-p
 
 | Component | Location | Role |
 |-----------|----------|------|
-| Dashboard API | `cmd/dashboard` | REST API, outage management, Slack notifications, absent-report watchdog, TRT payload retention pruner |
+| Dashboard API | `cmd/dashboard` | REST API, outage management, Slack notifications, absent-report watchdog, payload retention pruner for all configured payload workspaces |
 | oauth-proxy | Sidecar in prod; `cmd/mock-oauth-proxy` locally | Authentication gateway and HMAC request signing for protected routes |
 | Frontend | `frontend/` | React SPA (served as static assets by the dashboard in production) |
 | Component monitor | `cmd/component-monitor` | Periodic probes; reports to `https://protected.ship-status.ci.openshift.org` |
