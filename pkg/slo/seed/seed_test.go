@@ -28,7 +28,7 @@ func loadComponentFreeSeedConfig(t *testing.T) types.DashboardConfig {
 	return cfg
 }
 
-func TestApplySeedsWorkspaceWithoutSLOComponents(t *testing.T) {
+func TestApplySeedsPayloadsWithoutSLOComponents(t *testing.T) {
 	cfg := loadComponentFreeSeedConfig(t)
 	require.NoError(t, cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings))
 	repo := &repositories.MockSLOWorkspaceRepository{Items: []types.SLOWorkspaceItem{
@@ -51,7 +51,7 @@ func TestApplySeedsWorkspaceWithoutSLOComponents(t *testing.T) {
 	assert.Empty(t, cmp.Diff([]string{"trt-existing"}, itemKeysOf(trtItems)), "TRT item keys (-want +got)")
 }
 
-func TestApplyContinuesAfterMissingSLOComponents(t *testing.T) {
+func TestApplyAggregatesMissingSLOComponentErrorsAndSeedsValidTeam(t *testing.T) {
 	cfg := loadComponentFreeSeedConfig(t)
 	valid := cfg.TeamSLOs[0]
 	broken := valid
