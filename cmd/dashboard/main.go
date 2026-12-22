@@ -62,7 +62,8 @@ func NewOptions() *Options {
 	flag.StringVar(&opts.KubeconfigPath, "kubeconfig", "", "Path to kubeconfig file (empty string uses in-cluster config)")
 	flag.DurationVar(&opts.AbsentReportCheckInterval, "absent-report-check-interval", 5*time.Minute, "Interval for checking absent monitored component reports")
 	flag.DurationVar(&opts.PayloadPruneInterval, "payload-prune-interval", 30*time.Minute, "Interval for deleting payload items outside retention")
-	flag.DurationVar(&opts.PayloadPruneInterval, "trt-payload-prune-interval", 30*time.Minute, "Compatibility alias for --payload-prune-interval")
+	// Deprecated: Remove this alias once deployments use --payload-prune-interval.
+	flag.DurationVar(&opts.PayloadPruneInterval, "trt-payload-prune-interval", 30*time.Minute, "Deprecated alias for --payload-prune-interval")
 	flag.DurationVar(&opts.ConfigUpdatePollInterval, "config-update-poll-interval", config.DefaultPollInterval, "Interval for polling config file for changes")
 	flag.BoolVar(&opts.ValidateOnly, "validate-only", false, "Validate config and exit without starting the server")
 	flag.StringVar(&opts.DashboardBaseURL, "dashboard-base-url", "", "Dashboard base URL for links in Slack messages. Required if Slack reporting is enabled.")
@@ -340,10 +341,6 @@ func main() {
 		log.Info("Slack integration enabled")
 	} else {
 		log.Info("Slack integration disabled (SLACK_BOT_TOKEN not set)")
-		configManager.OnUpdate(func(cfg *types.DashboardConfig) {
-			warnDisabledSLONotifications(log, cfg)
-		})
-		warnDisabledSLONotifications(log, configManager.Get())
 	}
 
 	outageManager := outage.NewDBOutageManager(

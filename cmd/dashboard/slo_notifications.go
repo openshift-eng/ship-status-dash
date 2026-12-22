@@ -84,16 +84,6 @@ func (notifier *sloNotifier) Start(ctx context.Context) {
 	}
 }
 
-func warnDisabledSLONotifications(log *logrus.Logger, cfg *types.DashboardConfig) {
-	for _, team := range cfg.TeamSLOs {
-		for _, named := range team.SLOs {
-			if named.SlackNotifications != nil {
-				log.WithFields(logrus.Fields{"team": team.Team, "slo": named.Name}).Warn("SLO Slack notifications disabled (SLACK_BOT_TOKEN not set)")
-			}
-		}
-	}
-}
-
 func (notifier *sloNotifier) runDue(ctx context.Context, now time.Time, cfg *types.DashboardConfig) time.Time {
 	var next time.Time
 	active := make(map[sloNotificationKey]sloNotificationSchedule)

@@ -4,18 +4,24 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	payloadv1 "ship-status-dash/pkg/slo/payloadstreams/v1"
 	"ship-status-dash/pkg/types"
 )
 
 func TestLoadAndValidateConfigForValidateOnly(t *testing.T) {
+	workspace := &types.SLOWorkspace{
+		Kind:          payloadv1.Kind,
+		SchemaVersion: payloadv1.SchemaVersion,
+		Spec:          []byte(`{"window":"24h","min_accepted":1,"recent_payloads":2,"streams":[{"release_controller":"amd64","name":"nightly"}]}`),
+	}
 	tests := []struct {
 		name     string
 		config   *types.DashboardConfig
@@ -105,6 +111,36 @@ func TestLoadAndValidateConfigForValidateOnly(t *testing.T) {
 				errors.New("nonexistent-tag"),
 			},
 		},
+		{
+			name: "reports all Slack notification errors",
+			config: &types.DashboardConfig{TeamSLOs: []types.TeamSLOConfig{
+				{
+					Team:   "patch-manager",
+					Owners: []types.Owner{{User: "patch-owner"}},
+					SLOs: []types.NamedSLO{{
+						Name:               "accepted-patches",
+						Source:             payloadv1.Source,
+						Workspace:          workspace,
+						SlackNotifications: &types.SLOSlackNotifications{Cadence: time.Nanosecond, Channel: " C123TEST "},
+					}},
+				},
+				{
+					Team:   "TRT",
+					Owners: []types.Owner{{User: "trt-owner"}},
+					SLOs: []types.NamedSLO{{
+						Name:               "accepted-nightlies",
+						Source:             "unknown",
+						Workspace:          workspace,
+						SlackNotifications: &types.SLOSlackNotifications{Cadence: time.Minute, Channel: "CTRT"},
+					}},
+				},
+			}},
+			wantErrs: []error{
+				errors.New(`team "patch-manager" slo "accepted-patches": slack_notifications.channel must not have leading or trailing whitespace`),
+				errors.New(`team "patch-manager" slo "accepted-patches": slack_notifications.cadence must be at least 1m`),
+				errors.New(`team "TRT" slo "accepted-nightlies": slack_notifications requires a payload_acceptance SLO`),
+			},
+		},
 	}
 
 	log := logrus.New()
@@ -175,17 +211,6 @@ func TestLoadAndValidateMonitoringFrequency(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLoadAndValidateSlackNotifications(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	config := strings.NewReplacer("cadence: 2h", "cadence: 1ns", "channel: C123TEST", `channel: " C123TEST "`,
-		"name: accepted-nightlies\n        source: payload_acceptance", "name: accepted-nightlies\n        source: unknown\n        slack_notifications: {cadence: 1m, channel: CTRT}").Replace(sloNotificationTestConfig)
-	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	_, err := loadAndValidateConfig(logrus.New(), path)
-	assert.ErrorContains(t, err, `team "patch-manager" slo "accepted-patches": slack_notifications.channel must not have leading or trailing whitespace`)
-	assert.ErrorContains(t, err, `team "patch-manager" slo "accepted-patches": slack_notifications.cadence must be at least 1m`)
-	assert.ErrorContains(t, err, `team "TRT" slo "accepted-nightlies": slack_notifications requires a payload_acceptance SLO`)
 }
 
 func TestValidateOnlyOptionsValidation(t *testing.T) {

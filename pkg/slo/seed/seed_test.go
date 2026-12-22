@@ -2,6 +2,7 @@ package seed
 
 import (
 	"encoding/json"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -18,28 +19,17 @@ import (
 	"ship-status-dash/pkg/types"
 )
 
-const componentFreeSeedConfig = `
-team_slos:
-  - team: patch-manager
-    owners: [{user: developer}]
-    slo_components: []
-    slos:
-      - name: patch-acceptance
-        source: payload_acceptance
-        workspace:
-          kind: payload_streams
-          schema_version: 1
-          window: 24h
-          min_accepted: 1
-          recent_payloads: 2
-          streams:
-            - {release_controller: amd64, name: patch}
-            - {release_controller: multi, name: patch-multi}
-`
+func loadComponentFreeSeedConfig(t *testing.T) types.DashboardConfig {
+	t.Helper()
+	data, err := os.ReadFile("testdata/component-free.yaml")
+	require.NoError(t, err)
+	var cfg types.DashboardConfig
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	return cfg
+}
 
 func TestApplySeedsWorkspaceWithoutSLOComponents(t *testing.T) {
-	var cfg types.DashboardConfig
-	require.NoError(t, yaml.Unmarshal([]byte(componentFreeSeedConfig), &cfg))
+	cfg := loadComponentFreeSeedConfig(t)
 	require.NoError(t, cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings))
 	repo := &repositories.MockSLOWorkspaceRepository{Items: []types.SLOWorkspaceItem{
 		{ID: 1, Team: "TRT", Kind: payloadv1.Kind, ItemKey: "trt-existing"},
@@ -62,8 +52,7 @@ func TestApplySeedsWorkspaceWithoutSLOComponents(t *testing.T) {
 }
 
 func TestApplyContinuesAfterMissingSLOComponents(t *testing.T) {
-	var cfg types.DashboardConfig
-	require.NoError(t, yaml.Unmarshal([]byte(componentFreeSeedConfig), &cfg))
+	cfg := loadComponentFreeSeedConfig(t)
 	valid := cfg.TeamSLOs[0]
 	broken := valid
 	broken.Team = "Broken"

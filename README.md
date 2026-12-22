@@ -47,8 +47,6 @@ The dashboard reads component definitions and settings from a YAML config file (
 
 Payload SLOs can opt into Slack notifications with `team_slos[].slos[].slack_notifications`. Set `channel` and a `cadence` of at least `1m` (such as `24h`), and optionally set `reminder_message` and `breach_message`. Breaches use the existing `workspace.min_accepted` and `workspace.window` settings, including per-stream overrides. The dashboard must have `SLACK_BOT_TOKEN` and `--dashboard-base-url` set to deliver notifications (`--slack-base-url` is a compatibility alias). See [Slack integration](cmd/dashboard/README.md#slack-integration) for scheduling and an example.
 
-`--payload-prune-interval` sets how often the dashboard deletes payload rows outside retention for configured workspaces. `--trt-payload-prune-interval` remains a compatibility alias.
-
 Each configured `monitoring` block must set `frequency` to a positive Go duration such as `30s` or `5m`. The dashboard rejects invalid cadences at startup and on config reload.
 
 Component names must produce unique slugs across the dashboard. Sub-component names must produce unique slugs within their parent component.
