@@ -1,0 +1,34 @@
+team_slos:
+  - team: patch-manager
+    owners: [{user: patch-owner}]
+    slo_components: []
+    slos:
+      - name: accepted-patches
+        source: payload_acceptance
+        slack_notifications:
+          cadence: 2h
+          channel: C123TEST
+          reminder_message: Review patches <today>
+          breach_message: Patch target missed
+        workspace:
+          kind: payload_streams
+          schema_version: 1
+          window: 24h
+          min_accepted: 1
+          recent_payloads: 2
+          streams:
+            - {release_controller: amd64, name: patch}
+            - {release_controller: multi, name: patch-multi, window: 12h, min_accepted: 2}
+  - team: TRT
+    owners: [{user: trt-owner}]
+    slos:
+      - name: accepted-nightlies
+        source: payload_acceptance
+        workspace:
+          kind: payload_streams
+          schema_version: 1
+          window: 24h
+          min_accepted: 1
+          recent_payloads: 2
+          streams:
+            - {release_controller: amd64, name: nightly}

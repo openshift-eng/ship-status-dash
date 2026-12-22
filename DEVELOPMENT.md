@@ -76,7 +76,7 @@ This script:
 - Starts the mock oauth-proxy on port 8443 (protected route, requires basic auth)
 - Sets up a user with credentials: `developer:password`
 - Generates a temporary HMAC secret for request signing
-- After migrate, runs `go run ./cmd/seed-slo --dsn "$DSN" --config hack/local/dashboard/config.yaml` so `/team/TRT` has a current SLO workspace
+- After migrate, runs `go run ./cmd/seed-slo --dsn "$DSN" --config hack/local/dashboard/config.yaml` so `/team/TRT` and `/team/patch-manager` have recent payloads. TRT also has a sample incident; Patch Manager has no `slo_components` and does not seed an incident.
 - Seeds one pending payload per stream in addition to completed history. The first stream shows a job with exhausted retries; the other pending rows have no reported job failures.
 
 Re-seed without restarting the dashboard:

@@ -43,9 +43,9 @@ type Options struct {
 	KubeconfigPath            string
 	ValidateOnly              bool
 	AbsentReportCheckInterval time.Duration
-	TRTPayloadPruneInterval   time.Duration
+	PayloadPruneInterval      time.Duration
 	ConfigUpdatePollInterval  time.Duration
-	SlackBaseURL              string
+	DashboardBaseURL          string
 	SlackWorkspaceURL         string
 }
 
@@ -61,10 +61,12 @@ func NewOptions() *Options {
 	flag.StringVar(&opts.CORSOrigin, "cors-origin", "*", "CORS allowed origin")
 	flag.StringVar(&opts.KubeconfigPath, "kubeconfig", "", "Path to kubeconfig file (empty string uses in-cluster config)")
 	flag.DurationVar(&opts.AbsentReportCheckInterval, "absent-report-check-interval", 5*time.Minute, "Interval for checking absent monitored component reports")
-	flag.DurationVar(&opts.TRTPayloadPruneInterval, "trt-payload-prune-interval", 30*time.Minute, "Interval for deleting TRT payload items outside retention")
+	flag.DurationVar(&opts.PayloadPruneInterval, "payload-prune-interval", 30*time.Minute, "Interval for deleting payload items outside retention")
+	flag.DurationVar(&opts.PayloadPruneInterval, "trt-payload-prune-interval", 30*time.Minute, "Compatibility alias for --payload-prune-interval")
 	flag.DurationVar(&opts.ConfigUpdatePollInterval, "config-update-poll-interval", config.DefaultPollInterval, "Interval for polling config file for changes")
 	flag.BoolVar(&opts.ValidateOnly, "validate-only", false, "Validate config and exit without starting the server")
-	flag.StringVar(&opts.SlackBaseURL, "slack-base-url", "", "Base URL for building outage links in Slack messages. Required if slack reporting is enabled.")
+	flag.StringVar(&opts.DashboardBaseURL, "dashboard-base-url", "", "Dashboard base URL for links in Slack messages. Required if Slack reporting is enabled.")
+	flag.StringVar(&opts.DashboardBaseURL, "slack-base-url", "", "Compatibility alias for --dashboard-base-url")
 	flag.StringVar(&opts.SlackWorkspaceURL, "slack-workspace-url", "https://rhsandbox.slack.com/", "Slack workspace URL for constructing thread links. Required if slack reporting is enabled.")
 	flag.Parse()
 
@@ -102,8 +104,8 @@ func (o *Options) Validate() error {
 	}
 
 	if os.Getenv("SLACK_BOT_TOKEN") != "" {
-		if o.SlackBaseURL == "" {
-			errs = append(errs, errors.New("slack-base-url is required when SLACK_BOT_TOKEN is set (use --slack-base-url flag)"))
+		if o.DashboardBaseURL == "" {
+			errs = append(errs, errors.New("dashboard-base-url is required when SLACK_BOT_TOKEN is set (use --dashboard-base-url flag)"))
 		}
 		if o.SlackWorkspaceURL == "" {
 			errs = append(errs, errors.New("slack-workspace-url is required when SLACK_BOT_TOKEN is set (use --slack-workspace-url flag)"))
@@ -161,6 +163,9 @@ func loadAndValidateConfig(log *logrus.Logger, configPath string) (*types.Dashbo
 	}
 
 	if err := cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings); err != nil {
+		errs = append(errs, err)
+	}
+	if err := slo.ValidateSlackNotifications(&cfg); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -341,7 +346,7 @@ func main() {
 		db,
 		slackClient,
 		configManager,
-		opts.SlackBaseURL,
+		opts.DashboardBaseURL,
 		opts.SlackWorkspaceURL,
 		log,
 	)
@@ -358,13 +363,17 @@ func main() {
 	triageNoteRepo := repositories.NewGORMTriageNoteRepository(db)
 	outageLinkRepo := repositories.NewGORMOutageLinkRepository(db)
 	sloRepo := repositories.NewGORMSLOWorkspaceRepository(db)
+	if slackClient != nil {
+		notifier := newSLONotifier(configManager, sloRepo.ListByTeam, slackClient, opts.DashboardBaseURL, log)
+		go notifier.Start(ctx)
+	}
 	server := NewServer(configManager, log, opts.CORSOrigin, hmacSecret, groupCache, outageManager, pingRepo, triageNoteRepo, outageLinkRepo, sloRepo, metrics)
 
 	absentReportChecker := NewAbsentMonitoredComponentReportChecker(configManager, outageManager, pingRepo, opts.AbsentReportCheckInterval, log)
 	go absentReportChecker.Start(ctx)
 
-	trtPayloadPruner := NewTRTSLOPayloadPruner(configManager, sloRepo, opts.TRTPayloadPruneInterval, log)
-	go trtPayloadPruner.Start(ctx)
+	payloadPruner := NewSLOPayloadPruner(configManager, sloRepo, opts.PayloadPruneInterval, log)
+	go payloadPruner.Start(ctx)
 
 	suspectedExpiryChecker := NewSuspectedOutageExpiryChecker(outageManager, 30*time.Minute, log)
 	go suspectedExpiryChecker.Start(ctx)

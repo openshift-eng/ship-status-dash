@@ -53,7 +53,7 @@ func TestRepositoryOperationMetrics(t *testing.T) {
 			require.NoError(t, err)
 		}},
 		{operation: telemetry.SLORead, outcome: "success", run: func(t *testing.T, db *gorm.DB) {
-			_, err := NewGORMSLOWorkspaceRepository(db).ListByTeam("team")
+			_, err := NewGORMSLOWorkspaceRepository(db).ListByTeam(t.Context(), "team")
 			require.NoError(t, err)
 		}},
 	} {

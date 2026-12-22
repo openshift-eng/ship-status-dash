@@ -1,5 +1,7 @@
 import type { Page, Route } from '@playwright/test'
 
+import type { TeamSLO, TeamSLOSummary } from '../../src/types'
+
 import {
   mockAuthUser,
   mockComponents,
@@ -303,15 +305,27 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}) {
   })
 }
 
-export async function installTRTSLOMocks(page: Page, teamSLO = mockTRTTeamSLO) {
-  await page.route(`${PUBLIC}/api/teams/slo-summary`, (route) => json(route, mockTRTSummary))
+export async function installTeamSLOMocks(
+  page: Page,
+  teams: TeamSLO[],
+  summary: TeamSLOSummary = {
+    teams: teams.map(({ team, evaluations, slo_components }) => ({
+      team,
+      evaluations,
+      slo_components,
+    })),
+  },
+) {
+  await page.route(`${PUBLIC}/api/teams/slo-summary`, (route) => json(route, summary))
   await page.route(`${PUBLIC}/api/teams/*/slo`, (route) => {
-    const team = new URL(route.request().url()).pathname.split('/').filter(Boolean).at(-2)
-    if (team === 'TRT') {
-      return json(route, teamSLO)
-    }
-    return json(route, { team: '', evaluations: [], slo_components: [], items: [] })
+    const segment = new URL(route.request().url()).pathname.split('/').at(-2) ?? ''
+    const teamSLO = teams.find(({ team }) => team === decodeURIComponent(segment))
+    return json(route, teamSLO ?? { team: '', evaluations: [], slo_components: [], items: [] })
   })
+}
+
+export async function installTRTSLOMocks(page: Page, teamSLO = mockTRTTeamSLO) {
+  await installTeamSLOMocks(page, [teamSLO], mockTRTSummary)
 }
 
 export async function installTRTMarkdownSLOMocks(page: Page) {

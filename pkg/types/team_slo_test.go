@@ -1,10 +1,13 @@
 package types
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -167,25 +170,30 @@ func TestValidateTeamSLOsSpecCallback(t *testing.T) {
 	assert.Contains(t, err.Error(), "window must be a positive duration")
 }
 
-func TestCheckedInDashboardConfigsListSLOComponents(t *testing.T) {
+func TestCheckedInDashboardConfigsRoundTripTeamSLOs(t *testing.T) {
 	known := func(kind string, version int) bool {
 		return kind == "payload_streams" && version == 1
 	}
-	for _, path := range []string{
-		"../../hack/local/dashboard/config.yaml",
-		"../../test/e2e/scripts/dashboard-config.yaml",
+	type expectedTeam struct {
+		name       string
+		components []string
+	}
+	for _, testCase := range []struct {
+		name  string
+		path  string
+		teams []expectedTeam
+	}{
+		{"local", "../../hack/local/dashboard/config.yaml", []expectedTeam{{"TRT", []string{"trt-incidents"}}, {"patch-manager", nil}}},
+		{"e2e", "../../test/e2e/scripts/dashboard-config.yaml", []expectedTeam{{"TRT", []string{"trt-incidents"}}}},
 	} {
-		t.Run(path, func(t *testing.T) {
-			raw, err := os.ReadFile(path)
+		t.Run(testCase.name, func(t *testing.T) {
+			raw, err := os.ReadFile(testCase.path)
 			require.NoError(t, err)
 			var cfg DashboardConfig
 			require.NoError(t, yaml.Unmarshal(raw, &cfg))
 			cfg.AssignSlugs()
 			require.NoError(t, cfg.ValidateTeamSLOs(known, nil))
-			require.Len(t, cfg.TeamSLOs, 1)
-			assert.Equal(t, []string{"trt-incidents"}, cfg.TeamSLOs[0].SLOComponents)
-			require.NotNil(t, cfg.TeamSLOs[0].Workspace())
-			assert.NotEmpty(t, cfg.TeamSLOs[0].Workspace().Spec)
+			require.Len(t, cfg.TeamSLOs, len(testCase.teams))
 
 			encoded, err := yaml.Marshal(&cfg)
 			require.NoError(t, err)
@@ -193,8 +201,22 @@ func TestCheckedInDashboardConfigsListSLOComponents(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal(encoded, &again))
 			again.AssignSlugs()
 			require.NoError(t, again.ValidateTeamSLOs(known, nil))
-			require.NotNil(t, again.TeamSLOs[0].Workspace())
-			assert.JSONEq(t, string(cfg.TeamSLOs[0].Workspace().Spec), string(again.TeamSLOs[0].Workspace().Spec))
+			for _, expected := range testCase.teams {
+				t.Run(expected.name, func(t *testing.T) {
+					team, reloaded := cfg.TeamSLOByTeam(expected.name), again.TeamSLOByTeam(expected.name)
+					require.NotNil(t, team)
+					require.NotNil(t, reloaded)
+					assert.Empty(t, cmp.Diff(expected.components, team.SLOComponents, cmpopts.EquateEmpty()), "loaded components (-want +got)")
+					assert.Empty(t, cmp.Diff(expected.components, reloaded.SLOComponents, cmpopts.EquateEmpty()), "round-tripped components (-want +got)")
+					require.NotNil(t, team.Workspace())
+					require.NotNil(t, reloaded.Workspace())
+					var want, got map[string]any
+					require.NoError(t, json.Unmarshal(team.Workspace().Spec, &want))
+					require.NoError(t, json.Unmarshal(reloaded.Workspace().Spec, &got))
+					assert.NotEmpty(t, want)
+					assert.Empty(t, cmp.Diff(want, got), "workspace spec (-want +got)")
+				})
+			}
 		})
 	}
 }

@@ -18,6 +18,11 @@ type Evaluation struct {
 	Result      json.RawMessage `json:"result,omitempty"`
 }
 
+func isPayloadEvaluation(named types.NamedSLO) bool {
+	ws := named.Workspace
+	return ws != nil && named.Source == v1.Source && ws.Kind == v1.Kind && ws.SchemaVersion == v1.SchemaVersion
+}
+
 // Evaluate returns results for known sources on this team. Unknown sources are omitted.
 func Evaluate(now time.Time, team *types.TeamSLOConfig, items []types.SLOWorkspaceItem) ([]Evaluation, error) {
 	if team == nil {
@@ -25,11 +30,10 @@ func Evaluate(now time.Time, team *types.TeamSLOConfig, items []types.SLOWorkspa
 	}
 	var out []Evaluation
 	for _, named := range team.SLOs {
-		ws := named.Workspace
-		if ws == nil || named.Source != v1.Source || !KnownWorkspace(ws.Kind, ws.SchemaVersion) {
+		if !isPayloadEvaluation(named) {
 			continue
 		}
-		settings, err := v1.ParseSettings(ws.Spec)
+		settings, err := v1.ParseSettings(named.Workspace.Spec)
 		if err != nil {
 			return nil, fmt.Errorf("slo %q: %w", named.Name, err)
 		}

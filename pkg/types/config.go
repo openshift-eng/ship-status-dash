@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -163,10 +164,19 @@ type TeamSLOConfig struct {
 
 // NamedSLO is one objective. At most one SLO per team may set Workspace.
 type NamedSLO struct {
-	Name        string        `json:"name" yaml:"name"`
-	DisplayName string        `json:"display_name" yaml:"display_name"`
-	Source      string        `json:"source" yaml:"source"`
-	Workspace   *SLOWorkspace `json:"workspace,omitempty" yaml:"workspace,omitempty"`
+	Name               string                 `json:"name" yaml:"name"`
+	DisplayName        string                 `json:"display_name" yaml:"display_name"`
+	Source             string                 `json:"source" yaml:"source"`
+	Workspace          *SLOWorkspace          `json:"workspace,omitempty" yaml:"workspace,omitempty"`
+	SlackNotifications *SLOSlackNotifications `json:"-" yaml:"slack_notifications,omitempty"`
+}
+
+// SLOSlackNotifications opts a payload SLO into scheduled Slack reports.
+type SLOSlackNotifications struct {
+	Channel         string        `yaml:"channel"`
+	Cadence         time.Duration `yaml:"cadence"`
+	ReminderMessage string        `yaml:"reminder_message,omitempty"`
+	BreachMessage   string        `yaml:"breach_message,omitempty"`
 }
 
 // SLOWorkspace is the versioned document contract shared with producers.

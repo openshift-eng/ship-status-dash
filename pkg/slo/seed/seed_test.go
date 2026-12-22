@@ -2,18 +2,73 @@ package seed
 
 import (
 	"encoding/json"
+	"os"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
+	"ship-status-dash/pkg/repositories"
 	"ship-status-dash/pkg/slo"
 	payloadv1 "ship-status-dash/pkg/slo/payloadstreams/v1"
 	"ship-status-dash/pkg/types"
 )
+
+func loadComponentFreeSeedConfig(t *testing.T) types.DashboardConfig {
+	t.Helper()
+	data, err := os.ReadFile("testdata/component-free.yaml")
+	require.NoError(t, err)
+	var cfg types.DashboardConfig
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	return cfg
+}
+
+func TestApplySeedsPayloadsWithoutSLOComponents(t *testing.T) {
+	cfg := loadComponentFreeSeedConfig(t)
+	require.NoError(t, cfg.ValidateTeamSLOs(slo.KnownWorkspace, slo.ValidateSettings))
+	repo := &repositories.MockSLOWorkspaceRepository{Items: []types.SLOWorkspaceItem{
+		{ID: 1, Team: "TRT", Kind: payloadv1.Kind, ItemKey: "trt-existing"},
+		{ID: 2, Team: "patch-manager", Kind: payloadv1.Kind, ItemKey: "old-patch"},
+	}}
+	require.NoError(t, Apply(nil, repo, &cfg))
+	items, err := repo.ListByTeam(t.Context(), "patch-manager")
+	require.NoError(t, err)
+	for _, stream := range []string{"patch", "patch-multi"} {
+		assert.GreaterOrEqual(t, len(itemsForStream(items, stream)), 2)
+	}
+	for _, item := range items {
+		assert.NotEqual(t, "old-patch", item.ItemKey)
+		assert.Equal(t, UpdatedBy, item.UpdatedBy)
+		assert.Empty(t, item.Links)
+	}
+	trtItems, err := repo.ListByTeam(t.Context(), "TRT")
+	require.NoError(t, err)
+	assert.Empty(t, cmp.Diff([]string{"trt-existing"}, itemKeysOf(trtItems)), "TRT item keys (-want +got)")
+}
+
+func TestApplyAggregatesMissingSLOComponentErrorsAndSeedsValidTeam(t *testing.T) {
+	cfg := loadComponentFreeSeedConfig(t)
+	valid := cfg.TeamSLOs[0]
+	broken := valid
+	broken.Team = "Broken"
+	broken.SLOComponents = []string{"missing"}
+	alsoBroken := broken
+	alsoBroken.Team = "Also broken"
+	cfg.TeamSLOs = []types.TeamSLOConfig{broken, alsoBroken, valid}
+
+	repo := &repositories.MockSLOWorkspaceRepository{}
+	err := Apply(nil, repo, &cfg)
+	assert.ErrorContains(t, err, "team Broken slo component missing is missing")
+	assert.ErrorContains(t, err, "team Also broken slo component missing is missing")
+	items, err := repo.ListByTeam(t.Context(), valid.Team)
+	require.NoError(t, err)
+	assert.NotEmpty(t, items)
+}
 
 func TestSLOComponentUsesListedSlug(t *testing.T) {
 	cfg := &types.DashboardConfig{
@@ -55,34 +110,6 @@ func TestSLOComponentUsesListedSlug(t *testing.T) {
 			assert.Equal(t, tt.wantSub, sub)
 		})
 	}
-}
-
-func TestTRTPayloadSettingsUsesConfig(t *testing.T) {
-	raw, err := json.Marshal(payloadv1.Settings{
-		Window: "24h", MinAccepted: 1, RecentPayloads: 2,
-		Streams: []payloadv1.Stream{{ReleaseController: "arm64", Name: "renamed-nightly"}},
-	})
-	require.NoError(t, err)
-	cfg := &types.DashboardConfig{
-		TeamSLOs: []types.TeamSLOConfig{{
-			Team: "Widget",
-			SLOs: []types.NamedSLO{{
-				Name:   "payloads",
-				Source: payloadv1.Source,
-				Workspace: &types.SLOWorkspace{
-					Kind:          payloadv1.Kind,
-					SchemaVersion: payloadv1.SchemaVersion,
-					Spec:          raw,
-				},
-			}},
-		}},
-	}
-	team, settings, err := TRTPayloadSettings(cfg)
-	require.NoError(t, err)
-	assert.Equal(t, "Widget", team)
-	require.Len(t, settings.Streams, 1)
-	assert.Equal(t, "renamed-nightly", settings.Streams[0].Name)
-	assert.Equal(t, "arm64", settings.Streams[0].ReleaseController)
 }
 
 func TestRoleAt(t *testing.T) {

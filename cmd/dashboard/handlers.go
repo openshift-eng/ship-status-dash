@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -2058,7 +2059,7 @@ func (h *Handlers) requireTeamSLOWriter(w http.ResponseWriter, r *http.Request, 
 
 func (h *Handlers) GetTeamSLOJSON(w http.ResponseWriter, r *http.Request) {
 	team := mux.Vars(r)["team"]
-	view, err := h.loadTeamView(team)
+	view, err := h.loadTeamView(r.Context(), team)
 	if err != nil {
 		h.logger.WithFields(logrus.Fields{"team": team, "error": err}).Error("Failed to load team SLO")
 		respondWithError(w, http.StatusInternalServerError, "Failed to load team SLO")
@@ -2071,7 +2072,7 @@ func (h *Handlers) GetTeamSLOSummaryJSON(w http.ResponseWriter, r *http.Request)
 	names := h.config().SummaryTeamNames()
 	summary := teamSLOSummary{Teams: []teamSLOSummaryTeam{}}
 	for _, team := range names {
-		view, err := h.loadTeamView(team)
+		view, err := h.loadTeamView(r.Context(), team)
 		if err != nil {
 			h.logger.WithFields(logrus.Fields{"team": team, "error": err}).Error("Failed to load team SLO summary")
 			respondWithError(w, http.StatusInternalServerError, "Failed to load SLO summary")
@@ -2086,8 +2087,8 @@ func (h *Handlers) GetTeamSLOSummaryJSON(w http.ResponseWriter, r *http.Request)
 	respondWithJSON(w, http.StatusOK, summary)
 }
 
-func (h *Handlers) loadTeamView(team string) (teamSLOView, error) {
-	items, err := h.sloRepo.ListByTeam(team)
+func (h *Handlers) loadTeamView(ctx context.Context, team string) (teamSLOView, error) {
+	items, err := h.sloRepo.ListByTeam(ctx, team)
 	if err != nil {
 		return teamSLOView{}, err
 	}
@@ -2223,7 +2224,7 @@ func (h *Handlers) PutSLOItemLinkJSON(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusBadRequest, "link_type must be jira, outage, or other")
 		return
 	}
-	items, err := h.sloRepo.ListByTeam(team)
+	items, err := h.sloRepo.ListByTeam(r.Context(), team)
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Failed to load SLO item")
 		return

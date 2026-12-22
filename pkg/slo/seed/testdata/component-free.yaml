@@ -1,0 +1,16 @@
+team_slos:
+  - team: patch-manager
+    owners: [{user: developer}]
+    slo_components: []
+    slos:
+      - name: patch-acceptance
+        source: payload_acceptance
+        workspace:
+          kind: payload_streams
+          schema_version: 1
+          window: 24h
+          min_accepted: 1
+          recent_payloads: 2
+          streams:
+            - {release_controller: amd64, name: patch}
+            - {release_controller: multi, name: patch-multi}

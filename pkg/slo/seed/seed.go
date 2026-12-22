@@ -2,8 +2,10 @@
 package seed
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -65,52 +67,41 @@ type seededItem struct {
 
 // Apply writes sample rows for each workspace this binary knows how to seed.
 func Apply(db *gorm.DB, repo repositories.SLOWorkspaceRepository, cfg *types.DashboardConfig) error {
-	seeded := false
+	var errs []error
+	found := false
 	for i := range cfg.TeamSLOs {
 		sloCfg := &cfg.TeamSLOs[i]
 		ws := sloCfg.Workspace()
 		if ws == nil {
 			continue
 		}
+		found = true
 		switch {
 		case ws.Kind == payloadv1.Kind && ws.SchemaVersion == payloadv1.SchemaVersion:
 			settings, err := payloadv1.ParseSettings(ws.Spec)
 			if err != nil {
-				return fmt.Errorf("team %s: %w", sloCfg.Team, err)
+				errs = append(errs, fmt.Errorf("team %s: %w", sloCfg.Team, err))
+				continue
 			}
-			component, sub, err := SLOComponent(cfg, sloCfg.Team)
-			if err != nil {
-				return err
+			var component, sub string
+			if len(sloCfg.SLOComponents) > 0 {
+				component, sub, err = SLOComponent(cfg, sloCfg.Team)
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
 			}
-			if err := SeedTRTPayloadStreams(db, repo, sloCfg.Team, settings, component, sub); err != nil {
-				return err
+			if err := seedPayloadStreams(db, repo, sloCfg.Team, settings, component, sub); err != nil {
+				errs = append(errs, fmt.Errorf("team %s: %w", sloCfg.Team, err))
 			}
-			seeded = true
 		default:
-			return fmt.Errorf("no seeder for workspace %s v%d", ws.Kind, ws.SchemaVersion)
+			errs = append(errs, fmt.Errorf("team %s: no seeder for workspace %s v%d", sloCfg.Team, ws.Kind, ws.SchemaVersion))
 		}
 	}
-	if !seeded {
+	if !found {
 		return fmt.Errorf("no workspace in config")
 	}
-	return nil
-}
-
-// TRTPayloadSettings returns the team and payload_streams v1 settings named in config.
-func TRTPayloadSettings(cfg *types.DashboardConfig) (string, payloadv1.Settings, error) {
-	for i := range cfg.TeamSLOs {
-		sloCfg := &cfg.TeamSLOs[i]
-		ws := sloCfg.Workspace()
-		if ws == nil || ws.Kind != payloadv1.Kind || ws.SchemaVersion != payloadv1.SchemaVersion {
-			continue
-		}
-		settings, err := payloadv1.ParseSettings(ws.Spec)
-		if err != nil {
-			return "", payloadv1.Settings{}, fmt.Errorf("team %s: %w", sloCfg.Team, err)
-		}
-		return sloCfg.Team, settings, nil
-	}
-	return "", payloadv1.Settings{}, fmt.Errorf("no payload_streams v1 workspace in config")
+	return errors.Join(errs...)
 }
 
 // buildSeed returns the payload rows for the configured streams.
@@ -388,9 +379,8 @@ func SLOComponent(cfg *types.DashboardConfig, team string) (string, string, erro
 	return component.Slug, component.Subcomponents[0].Slug, nil
 }
 
-// SeedTRTPayloadStreams deletes existing payload rows for the team and writes a fresh seed.
-func SeedTRTPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository, team string, settings payloadv1.Settings, component, sub string) error {
-	existing, err := repo.ListByTeam(team)
+func seedPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository, team string, settings payloadv1.Settings, component, sub string) error {
+	existing, err := repo.ListByTeam(context.Background(), team)
 	if err != nil {
 		return err
 	}
@@ -405,15 +395,17 @@ func SeedTRTPayloadStreams(db *gorm.DB, repo repositories.SLOWorkspaceRepository
 	}
 
 	now := time.Now()
-	outageID, outageURL, err := replaceSeedOutage(db, component, sub, now)
-	if err != nil {
-		return err
-	}
 	seeded, err := buildSeed(now, team, settings.Streams, settings.RecentPayloads)
 	if err != nil {
 		return err
 	}
-	attachSampleLinks(seeded, settings.Streams, outageURL, outageID)
+	if component != "" {
+		outageID, outageURL, err := replaceSeedOutage(db, component, sub, now)
+		if err != nil {
+			return err
+		}
+		attachSampleLinks(seeded, settings.Streams, outageURL, outageID)
+	}
 	for i := range seeded {
 		stored, err := repo.UpsertItem(&seeded[i].item)
 		if err != nil {

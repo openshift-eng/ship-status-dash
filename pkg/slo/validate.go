@@ -1,7 +1,9 @@
 package slo
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	v1 "ship-status-dash/pkg/slo/payloadstreams/v1"
@@ -20,6 +22,32 @@ func ValidateSettings(ws *types.SLOWorkspace) error {
 	}
 	_, err := v1.ParseSettings(ws.Spec)
 	return err
+}
+
+// ValidateSlackNotifications checks that opt-in notifications have a usable evaluation and schedule.
+func ValidateSlackNotifications(cfg *types.DashboardConfig) error {
+	var errs []error
+	for _, team := range cfg.TeamSLOs {
+		for _, named := range team.SLOs {
+			settings := named.SlackNotifications
+			if settings == nil {
+				continue
+			}
+			prefix := fmt.Sprintf("team %q slo %q: slack_notifications", team.Team, named.Name)
+			if !isPayloadEvaluation(named) {
+				errs = append(errs, fmt.Errorf("%s requires a payload_acceptance SLO with a payload_streams v1 workspace", prefix))
+			}
+			if channel := strings.TrimSpace(settings.Channel); channel == "" {
+				errs = append(errs, fmt.Errorf("%s.channel is required", prefix))
+			} else if channel != settings.Channel {
+				errs = append(errs, fmt.Errorf("%s.channel must not have leading or trailing whitespace", prefix))
+			}
+			if settings.Cadence < time.Minute {
+				errs = append(errs, fmt.Errorf("%s.cadence must be at least 1m", prefix))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ValidateDetails checks details against the schema for kind and schemaVersion,

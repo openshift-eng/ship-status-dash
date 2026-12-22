@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { createBdd } from 'playwright-bdd'
 
 import {
+  installTeamSLOMocks,
   installTRTMarkdownSLOMocks,
   installTRTSLOMocks,
   json,
@@ -15,6 +16,7 @@ import {
   mockLongUnbrokenJobURL,
   mockLongUnbrokenPayloadNote,
   mockLongUnbrokenStreamName,
+  mockPatchManagerTeamSLO,
   mockTRTAwaitingAnalysisTeamSLO,
   mockTRTCompletedOutcomesTeamSLO,
   mockTRTPayloadItem,
@@ -23,6 +25,7 @@ import {
   mockTRTResponsiveStreams,
   mockTRTResponsiveTeamSLO,
   mockTRTSLOUser,
+  mockTRTTeamSLO,
 } from '../fixtures/mockData'
 import { DashboardPage } from '../pages/DashboardPage'
 import { TeamSLOPage } from '../pages/TeamSLOPage'
@@ -49,6 +52,59 @@ Given('I am logged in as a TRT SLO owner', async ({ page }) => {
   await setupApiMocks(page, { authenticated: true })
   await page.route(`${PROTECTED}/api/user`, (route) => json(route, mockTRTSLOUser))
 })
+
+Given(
+  'both payload workspaces are available to a {string} editor',
+  async ({ page }, owner: string) => {
+    const authenticated = owner !== 'neither team'
+    await setupApiMocks(page, { authenticated })
+    await installTeamSLOMocks(page, [mockTRTTeamSLO, mockPatchManagerTeamSLO])
+    if (authenticated) {
+      await page.route(`${PROTECTED}/api/user`, (route) =>
+        json(route, { username: 'slo-editor', components: [], team_slos: [owner] }),
+      )
+    }
+  },
+)
+
+When('I follow the home stream chip for {string}', async ({ page }, stream: string) => {
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/sub-components' &&
+        new URL(response.url()).searchParams.has('team'),
+    ),
+    page.getByRole('link', { name: `${stream}: SLO missed`, exact: true }).click(),
+  ])
+})
+
+Then('the team page has no sub-components well', async ({ page }) => {
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
+  await expect(page.getByText('Sub components', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('No sub-components match the current filters.')).toHaveCount(0)
+})
+
+Then(
+  'the {string} SLO shows {string} in the linked {string} stream and not {string}',
+  async ({ page }, team: string, payload: string, stream: string, otherPayload: string) => {
+    await expect(page).toHaveURL(`/team/${encodeURIComponent(team)}#stream-${stream}`)
+    await expect(page.locator('#slo').getByText(`${team} SLOs`, { exact: true })).toBeVisible()
+    const section = page.locator(`[id="stream-${stream}"]`)
+    await expect(section).toBeInViewport()
+    await expect(section.getByRole('article', { name: payload, exact: true })).toBeVisible()
+    await expect(payloadRow(page, otherPayload)).toHaveCount(0)
+  },
+)
+
+When(
+  'I open a team SLO with workspace {string} version {int}',
+  async ({ page }, kind: string, version: number) => {
+    await installTeamSLOMocks(page, [
+      { ...mockTRTTeamSLO, workspace: { kind, schema_version: version } },
+    ])
+    await new TeamSLOPage(page).goto('TRT')
+  },
+)
 
 Given('the browser viewport is narrow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: VIEWPORT_HEIGHT })

@@ -31,8 +31,8 @@ import {
 } from '../../../../../utils/endpoints'
 import { formatDateForDateTimeLocal } from '../../../../../utils/helpers'
 
-const PAYLOAD_STREAMS_KIND = 'payload_streams'
-const SCHEMA_VERSION = 1
+import { PAYLOAD_STREAMS_KIND, PAYLOAD_STREAMS_SCHEMA_VERSION } from './result'
+
 const QUALIFIER_STATES = ['Passed', 'Failed', 'Pending', 'Accepted', 'Rejected'] as const
 
 const Content = styled(DialogContent)(({ theme }) => ({
@@ -500,7 +500,7 @@ const UpsertPayloadItemDialog = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: PAYLOAD_STREAMS_KIND,
-          schema_version: SCHEMA_VERSION,
+          schema_version: PAYLOAD_STREAMS_SCHEMA_VERSION,
           item_key: tag.trim(),
           group_key: stream,
           occurred_at:
